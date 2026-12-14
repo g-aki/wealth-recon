@@ -197,9 +197,6 @@ export default function App() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-lg font-semibold tracking-tight text-white">Wealth Recon</h1>
-                <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30">
-                  Phase 0 POC
-                </span>
               </div>
               <p className="text-xs text-slate-400">
                 Groww + Paytm Money + Zerodha + CAMS Multi-Source Portfolio &amp; Audit Platform
