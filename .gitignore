@@ -1,0 +1,33 @@
+# Secrets & Environment
+.env
+backend/.env
+*.env.local
+
+# Personal Portfolio Statements & User Data (NEVER commit)
+data/
+private_docs/
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.tsv
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / Logs / IDE
+.DS_Store
+*.log
+.vscode/
+.idea/

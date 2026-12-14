@@ -1,0 +1,990 @@
+import { useMemo, useState } from "react";
+import { ArrowDownRight, ArrowUpRight, BarChart3, Clock, DollarSign, Layers, Search, TrendingUp } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import ExportCsvButton from "../components/ExportCsvButton";
+import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtNum, fmtUSD } from "../types";
+import { downloadCsv } from "../utils/csvExport";
+
+interface UsStocksPageProps {
+  data: UsPortfolioData | null;
+  xirr?: XirrAnalysis | null;
+}
+
+const SOURCE_COLORS: Record<string, string> = {
+  Schwab: "#38bdf8",
+  Fidelity: "#f59e0b",
+};
+
+const SYMBOL_BAR_COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#fb7185", "#22d3ee"];
+
+export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
+  const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
+  const [allocView, setAllocView] = useState<"source" | "symbol" | "asset">("source");
+  const [yearlyView, setYearlyView] = useState<"stock" | "total">("stock");
+  const [yearlyPeriodMode, setYearlyPeriodMode] = useState<"calendar" | "fy">("calendar");
+  const [yearlyMetric, setYearlyMetric] = useState<"cost" | "market">("cost");
+  const [yearlySymbolFilter, setYearlySymbolFilter] = useState<string[]>([]);
+  const [assetFilter, setAssetFilter] = useState<string[]>(["Equity", "ETF"]);
+  const [sourceFilter, setSourceFilter] = useState<string[]>(["Schwab", "Fidelity"]);
+  const [hpFilter, setHpFilter] = useState<string[]>(["Short Term", "Long Term"]);
+  const [search, setSearch] = useState("");
+
+  const positions = data?.positions ?? [];
+  const lots = data?.lots ?? [];
+  const s = data?.summary;
+
+  const filteredPositions = useMemo(() => {
+    return positions.filter((p) => {
+      if (assetFilter.length > 0 && !assetFilter.includes(p.asset_class)) return false;
+      if (sourceFilter.length > 0 && !sourceFilter.includes(p.broker_platform)) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        if (!`${p.symbol} ${p.broker_platform} ${p.asset_class}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }, [positions, assetFilter, sourceFilter, search]);
+
+  const filteredLots = useMemo(() => {
+    return lots.filter((l) => {
+      if (assetFilter.length > 0 && !assetFilter.includes(l.asset_class)) return false;
+      if (sourceFilter.length > 0 && !sourceFilter.includes(l.broker_platform)) return false;
+      if (hpFilter.length > 0 && !hpFilter.includes(l.holding_period)) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay = `${l.symbol} ${l.broker_platform} ${l.plan_id ?? ""} ${l.share_source ?? ""} ${l.acquired_date}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [lots, assetFilter, sourceFilter, hpFilter, search]);
+
+  const chartData = useMemo(() => {
+    if (!data) return [];
+    if (allocView === "source") {
+      return data.by_source.map((x) => ({
+        name: x.source,
+        value: x.current_usd,
+        invested: x.invested_usd,
+        pnl: x.pnl_usd,
+        pct: x.pct_of_portfolio,
+        lots: x.lots_count,
+        color: SOURCE_COLORS[x.source] ?? "#64748b",
+      }));
+    }
+    if (allocView === "symbol") {
+      const totalVal = data.summary.current_value_usd || 0;
+      const bySym: Record<
+        string,
+        { name: string; value: number; invested: number; pnl: number; lots: number }
+      > = {};
+      for (const p of data.positions) {
+        const b = (bySym[p.symbol] ??= { name: p.symbol, value: 0, invested: 0, pnl: 0, lots: 0 });
+        b.value += p.market_value_usd;
+        b.invested += p.cost_basis_usd;
+        b.pnl += p.gain_loss_usd;
+        b.lots += p.lots_count;
+      }
+      return Object.values(bySym)
+        .sort((a, b) => b.value - a.value)
+        .map((x, idx) => ({
+          ...x,
+          pct: totalVal > 0 ? Number(((x.value / totalVal) * 100).toFixed(2)) : 0,
+          color: SYMBOL_BAR_COLORS[idx % SYMBOL_BAR_COLORS.length],
+        }));
+    }
+    return data.by_asset_class.map((x) => ({
+      name: x.asset_class,
+      value: x.current_usd,
+      invested: x.invested_usd,
+      pnl: x.pnl_usd,
+      pct: x.pct_of_portfolio,
+      lots: x.lots_count,
+      color: ASSET_COLORS[x.asset_class] ?? "#64748b",
+    }));
+  }, [data, allocView]);
+
+  const allSymbols = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of lots) {
+      if (l.symbol) set.add(l.symbol);
+    }
+    return Array.from(set).sort();
+  }, [lots]);
+
+  const { yearlyTotalRows, yearlyStockRows, yearlyChartData } = useMemo(() => {
+    const activeSyms = yearlySymbolFilter.length > 0 ? yearlySymbolFilter : allSymbols;
+    const byYear: Record<
+      string,
+      {
+        year: string;
+        lots_count: number;
+        shares: number;
+        cost_basis: number;
+        market_value: number;
+        gain_loss: number;
+        bySymCost: Record<string, number>;
+        bySymMarket: Record<string, number>;
+      }
+    > = {};
+    const byYearSym: Record<
+      string,
+      {
+        year: string;
+        symbol: string;
+        lots_count: number;
+        shares: number;
+        cost_basis: number;
+        market_value: number;
+        gain_loss: number;
+      }
+    > = {};
+
+    for (const l of lots) {
+      if (yearlySymbolFilter.length > 0 && !yearlySymbolFilter.includes(l.symbol)) continue;
+      const dt = String(l.acquired_date || "");
+      if (dt.length < 7) continue;
+      const yrNum = Number(dt.slice(0, 4));
+      const moNum = Number(dt.slice(5, 7));
+      if (!yrNum || !moNum) continue;
+      const year =
+        yearlyPeriodMode === "fy"
+          ? `FY ${moNum >= 4 ? yrNum : yrNum - 1}-${String((moNum >= 4 ? yrNum + 1 : yrNum) % 100).padStart(2, "0")}`
+          : String(yrNum);
+
+      const qty = Number(l.quantity) || 0;
+      const cb = Number(l.cost_basis) || 0;
+      const mv = Number(l.market_value) || 0;
+      const gl = Number(l.gain_loss) || 0;
+
+      const yBucket = (byYear[year] ??= {
+        year,
+        lots_count: 0,
+        shares: 0,
+        cost_basis: 0,
+        market_value: 0,
+        gain_loss: 0,
+        bySymCost: {},
+        bySymMarket: {},
+      });
+      yBucket.lots_count += 1;
+      yBucket.shares += qty;
+      yBucket.cost_basis += cb;
+      yBucket.market_value += mv;
+      yBucket.gain_loss += gl;
+      yBucket.bySymCost[l.symbol] = (yBucket.bySymCost[l.symbol] ?? 0) + cb;
+      yBucket.bySymMarket[l.symbol] = (yBucket.bySymMarket[l.symbol] ?? 0) + mv;
+
+      const sk = `${year}__${l.symbol}`;
+      const sBucket = (byYearSym[sk] ??= {
+        year,
+        symbol: l.symbol,
+        lots_count: 0,
+        shares: 0,
+        cost_basis: 0,
+        market_value: 0,
+        gain_loss: 0,
+      });
+      sBucket.lots_count += 1;
+      sBucket.shares += qty;
+      sBucket.cost_basis += cb;
+      sBucket.market_value += mv;
+      sBucket.gain_loss += gl;
+    }
+
+    const totalRows = Object.values(byYear)
+      .sort((a, b) => a.year.localeCompare(b.year))
+      .map((y) => ({
+        ...y,
+        return_pct: y.cost_basis > 0 ? (y.gain_loss / y.cost_basis) * 100 : 0,
+      }));
+
+    const stockRows = Object.values(byYearSym)
+      .sort((a, b) => a.year.localeCompare(b.year) || b.cost_basis - a.cost_basis)
+      .map((r) => ({
+        ...r,
+        avg_cost: r.shares > 0 ? r.cost_basis / r.shares : 0,
+        return_pct: r.cost_basis > 0 ? (r.gain_loss / r.cost_basis) * 100 : 0,
+      }));
+
+    const chartRows = totalRows.map((y) => {
+      const entry: Record<string, string | number> = {
+        year: y.year,
+        "Cost Basis": Number(y.cost_basis.toFixed(2)),
+        "Market Value": Number(y.market_value.toFixed(2)),
+      };
+      for (const sym of activeSyms) {
+        const val = yearlyMetric === "cost" ? y.bySymCost[sym] ?? 0 : y.bySymMarket[sym] ?? 0;
+        entry[sym] = Number(val.toFixed(2));
+      }
+      return entry;
+    });
+
+    return { yearlyTotalRows: totalRows, yearlyStockRows: stockRows, yearlyChartData: chartRows };
+  }, [lots, allSymbols, yearlySymbolFilter, yearlyMetric, yearlyPeriodMode]);
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Cards in USD */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span>US Cost Basis (USD)</span>
+            <DollarSign className="h-4 w-4 text-emerald-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {fmtUSD(s?.total_invested_usd ?? 0)}
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            {s?.positions_count ?? 0} positions • {s?.lots_count ?? 0} tax lots
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span>US Market Value (USD)</span>
+            <TrendingUp className="h-4 w-4 text-sky-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-sky-400">
+            {fmtUSD(s?.current_value_usd ?? 0)}
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            Total shares: {fmtNum(s?.total_shares ?? 0, 4)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span>Unrealized Gain / Loss (USD)</span>
+            {(s?.unrealized_pnl_usd ?? 0) >= 0 ? (
+              <ArrowUpRight className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <ArrowDownRight className="h-4 w-4 text-rose-400" />
+            )}
+          </div>
+          <div
+            className={`mt-2 text-2xl font-bold ${
+              (s?.unrealized_pnl_usd ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"
+            }`}
+          >
+            {fmtUSD(s?.unrealized_pnl_usd ?? 0)}
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            Abs:{" "}
+            <span className={(s?.pnl_pct ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+              {(s?.pnl_pct ?? 0) >= 0 ? "+" : ""}
+              {s?.pnl_pct ?? 0}%
+            </span>
+            {xirr?.portfolio_us.xirr_pct !== null && xirr?.portfolio_us.xirr_pct !== undefined && (
+              <>
+                {" "}
+                • XIRR:{" "}
+                <span className={xirr.portfolio_us.xirr_pct >= 0 ? "text-sky-400 font-medium" : "text-rose-400 font-medium"}>
+                  {xirr.portfolio_us.xirr_pct >= 0 ? "+" : ""}
+                  {xirr.portfolio_us.xirr_pct}%
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+            <span>US Horizon Split (ST vs LT)</span>
+            <Clock className="h-4 w-4 text-indigo-400" />
+          </div>
+          <div className="mt-2 text-lg font-bold text-white">
+            LT {s?.lt_pct ?? 0}% • ST {s?.st_pct ?? 0}%
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            LT: {fmtUSD(s?.lt_current_usd ?? 0)} • ST: {fmtUSD(s?.st_current_usd ?? 0)}
+          </div>
+        </div>
+      </section>
+
+      {/* Allocation Chart & Breakdown (USD) */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-sky-400" />
+            <h2 className="text-sm font-semibold text-white">US Portfolio Allocation (USD)</h2>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+            <button
+              onClick={() => setAllocView("source")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                allocView === "source" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              By Source
+            </button>
+            <button
+              onClick={() => setAllocView("symbol")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                allocView === "symbol" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              By Symbol
+            </button>
+            <button
+              onClick={() => setAllocView("asset")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                allocView === "asset" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              By Asset Class
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={chartData}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={55}
+                  outerRadius={90}
+                  paddingAngle={2}
+                >
+                  {chartData.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.color} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#334155",
+                    borderRadius: "0.75rem",
+                    color: "#f8fafc",
+                  }}
+                  itemStyle={{ color: "#f8fafc" }}
+                  formatter={(value: unknown, _name: unknown, props: { payload?: { pct?: number } }) => [
+                    `${fmtUSD(Number(value))} (${props?.payload?.pct ?? 0}%)`,
+                    "",
+                  ]}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="lg:col-span-2 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="pb-2.5 font-medium">
+                    {allocView === "source" ? "Source" : allocView === "symbol" ? "Symbol" : "Asset Class"}
+                  </th>
+                  <th className="pb-2.5 text-right font-medium">Lots</th>
+                  <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Gain / Loss</th>
+                  <th className="pb-2.5 text-right font-medium">Share %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {chartData.map((row) => (
+                  <tr key={row.name} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 font-medium text-white flex items-center gap-2">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: row.color }} />
+                      {row.name}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-300">{row.lots}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(row.invested)}</td>
+                    <td className="py-2.5 text-right font-medium text-white">{fmtUSD(row.value)}</td>
+                    <td
+                      className={`py-2.5 text-right font-medium ${
+                        row.pnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {fmtUSD(row.pnl)}
+                    </td>
+                    <td className="py-2.5 text-right text-sky-300">{row.pct}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Year-Wise US Stock Purchases (Bar Chart + Table) */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-sky-400" />
+            <h2 className="text-sm font-semibold text-white">
+              Year-Wise US Stock Purchases (Based on Lot Acquisition Date)
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+              <button
+                onClick={() => setYearlyPeriodMode("calendar")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  yearlyPeriodMode === "calendar" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Calendar Year
+              </button>
+              <button
+                onClick={() => setYearlyPeriodMode("fy")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  yearlyPeriodMode === "fy" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                FY (Apr–Mar)
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+              <button
+                onClick={() => setYearlyView("stock")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  yearlyView === "stock" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Stock-Wise
+              </button>
+              <button
+                onClick={() => setYearlyView("total")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  yearlyView === "total" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Total by Year
+              </button>
+            </div>
+
+            {yearlyView === "stock" && (
+              <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+                <button
+                  onClick={() => setYearlyMetric("cost")}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                    yearlyMetric === "cost" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Cost Basis
+                </button>
+                <button
+                  onClick={() => setYearlyMetric("market")}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                    yearlyMetric === "market" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Market Value
+                </button>
+              </div>
+            )}
+
+            <MultiSelectDropdown
+              label="Stock"
+              options={allSymbols.map((sym) => ({ value: sym, label: sym }))}
+              selected={yearlySymbolFilter}
+              onChange={setYearlySymbolFilter}
+            />
+
+            <ExportCsvButton
+              count={yearlyView === "total" ? yearlyTotalRows.length : yearlyStockRows.length}
+              onClick={() =>
+                yearlyView === "total"
+                  ? downloadCsv(
+                      yearlyPeriodMode === "fy" ? "us_fy_purchases_total" : "us_yearly_purchases_total",
+                      yearlyTotalRows,
+                      [
+                        { header: yearlyPeriodMode === "fy" ? "Financial Year" : "Year", value: (r) => r.year },
+                      { header: "Lots", value: (r) => r.lots_count },
+                      { header: "Shares", value: (r) => r.shares.toFixed(4) },
+                      { header: "Cost Basis (USD)", value: (r) => r.cost_basis.toFixed(2) },
+                      { header: "Market Value (USD)", value: (r) => r.market_value.toFixed(2) },
+                      { header: "Gain/Loss (USD)", value: (r) => r.gain_loss.toFixed(2) },
+                      { header: "Return (%)", value: (r) => r.return_pct.toFixed(2) },
+                    ])
+                  : downloadCsv(
+                      yearlyPeriodMode === "fy" ? "us_fy_purchases_stock_wise" : "us_yearly_purchases_stock_wise",
+                      yearlyStockRows,
+                      [
+                        { header: yearlyPeriodMode === "fy" ? "Financial Year" : "Year", value: (r) => r.year },
+                      { header: "Symbol", value: (r) => r.symbol },
+                      { header: "Lots", value: (r) => r.lots_count },
+                      { header: "Shares", value: (r) => r.shares.toFixed(4) },
+                      { header: "Avg Cost/Sh (USD)", value: (r) => r.avg_cost.toFixed(4) },
+                      { header: "Cost Basis (USD)", value: (r) => r.cost_basis.toFixed(2) },
+                      { header: "Market Value (USD)", value: (r) => r.market_value.toFixed(2) },
+                      { header: "Gain/Loss (USD)", value: (r) => r.gain_loss.toFixed(2) },
+                      { header: "Return (%)", value: (r) => r.return_pct.toFixed(2) },
+                    ])
+              }
+            />
+          </div>
+        </div>
+
+        {/* Bar Chart */}
+        <div className="h-72 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={yearlyChartData} margin={{ top: 10, right: 16, left: 8, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
+              <YAxis
+                stroke="#94a3b8"
+                fontSize={12}
+                tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "#0f172a",
+                  borderColor: "#334155",
+                  borderRadius: "0.75rem",
+                  color: "#f8fafc",
+                }}
+                itemStyle={{ color: "#f8fafc" }}
+                formatter={(value: unknown, name: unknown) => [fmtUSD(Number(value)), String(name)]}
+              />
+              <Legend wrapperStyle={{ fontSize: "12px", color: "#cbd5e1" }} />
+              {yearlyView === "total" ? (
+                <>
+                  <Bar dataKey="Cost Basis" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Market Value" fill="#34d399" radius={[4, 4, 0, 0]} />
+                </>
+              ) : (
+                (yearlySymbolFilter.length > 0 ? yearlySymbolFilter : allSymbols).map((sym, idx) => (
+                  <Bar
+                    key={sym}
+                    dataKey={sym}
+                    stackId="a"
+                    fill={SYMBOL_BAR_COLORS[idx % SYMBOL_BAR_COLORS.length]}
+                    radius={
+                      idx === (yearlySymbolFilter.length > 0 ? yearlySymbolFilter : allSymbols).length - 1
+                        ? [4, 4, 0, 0]
+                        : [0, 0, 0, 0]
+                    }
+                  />
+                ))
+              )}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Year-Wise Table */}
+        <div className="overflow-x-auto">
+          {yearlyView === "total" ? (
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="pb-2.5 font-medium">Year</th>
+                  <th className="pb-2.5 text-right font-medium">Lots</th>
+                  <th className="pb-2.5 text-right font-medium">Shares Purchased</th>
+                  <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Gain / Loss</th>
+                  <th className="pb-2.5 text-right font-medium">Return %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {yearlyTotalRows.map((r) => (
+                  <tr key={r.year} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 font-semibold text-white">{r.year}</td>
+                    <td className="py-2.5 text-right text-slate-300">{r.lots_count}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtNum(r.shares, 4)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.cost_basis)}</td>
+                    <td className="py-2.5 text-right font-medium text-white">{fmtUSD(r.market_value)}</td>
+                    <td
+                      className={`py-2.5 text-right font-medium ${
+                        r.gain_loss >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {fmtUSD(r.gain_loss)}
+                    </td>
+                    <td
+                      className={`py-2.5 text-right font-medium ${
+                        r.return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {r.return_pct >= 0 ? "+" : ""}
+                      {r.return_pct.toFixed(2)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-700 bg-slate-900/80 text-sm font-semibold text-white">
+                <tr>
+                  <td className="py-2.5 text-xs uppercase text-slate-400">
+                    Total ({yearlyTotalRows.length} yrs)
+                  </td>
+                  <td className="py-2.5 text-right text-slate-200">
+                    {yearlyTotalRows.reduce((a, r) => a + r.lots_count, 0)}
+                  </td>
+                  <td className="py-2.5 text-right text-slate-200">
+                    {fmtNum(yearlyTotalRows.reduce((a, r) => a + r.shares, 0), 4)}
+                  </td>
+                  <td className="py-2.5 text-right text-slate-200">
+                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.cost_basis, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-white">
+                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.market_value, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-emerald-400">
+                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.gain_loss, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-slate-300">—</td>
+                </tr>
+              </tfoot>
+            </table>
+          ) : (
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="pb-2.5 font-medium">Year</th>
+                  <th className="pb-2.5 font-medium">Symbol</th>
+                  <th className="pb-2.5 text-right font-medium">Lots</th>
+                  <th className="pb-2.5 text-right font-medium">Shares</th>
+                  <th className="pb-2.5 text-right font-medium">Avg Cost/Sh</th>
+                  <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Gain / Loss</th>
+                  <th className="pb-2.5 text-right font-medium">Return %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {yearlyStockRows.map((r) => (
+                  <tr key={`${r.year}-${r.symbol}`} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 font-medium text-slate-300">{r.year}</td>
+                    <td className="py-2.5 font-semibold text-white">{r.symbol}</td>
+                    <td className="py-2.5 text-right text-slate-300">{r.lots_count}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtNum(r.shares, 4)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.avg_cost)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.cost_basis)}</td>
+                    <td className="py-2.5 text-right font-medium text-white">{fmtUSD(r.market_value)}</td>
+                    <td
+                      className={`py-2.5 text-right font-medium ${
+                        r.gain_loss >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {fmtUSD(r.gain_loss)}
+                    </td>
+                    <td
+                      className={`py-2.5 text-right font-medium ${
+                        r.return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {r.return_pct >= 0 ? "+" : ""}
+                      {r.return_pct.toFixed(2)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-700 bg-slate-900/80 text-sm font-semibold text-white">
+                <tr>
+                  <td colSpan={2} className="py-2.5 text-xs uppercase text-slate-400">
+                    Total ({yearlyStockRows.length} rows)
+                  </td>
+                  <td className="py-2.5 text-right text-slate-200">
+                    {yearlyStockRows.reduce((a, r) => a + r.lots_count, 0)}
+                  </td>
+                  <td className="py-2.5 text-right text-slate-200">
+                    {fmtNum(yearlyStockRows.reduce((a, r) => a + r.shares, 0), 4)}
+                  </td>
+                  <td />
+                  <td className="py-2.5 text-right text-slate-200">
+                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.cost_basis, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-white">
+                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.market_value, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-emerald-400">
+                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.gain_loss, 0))}
+                  </td>
+                  <td className="py-2.5 text-right text-slate-300">—</td>
+                </tr>
+              </tfoot>
+            </table>
+          )}
+        </div>
+      </section>
+
+      {/* Positions & Tax Lots Section */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2">
+            {[
+              { id: "positions", label: `Positions Summary (${positions.length})` },
+              { id: "lots", label: `Tax Lots & ESPP Detail (${lots.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setSubTab(t.id as "positions" | "lots")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  subTab === t.id
+                    ? "bg-sky-600 text-white"
+                    : "bg-slate-950 text-slate-400 hover:text-white"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search symbol, plan, source..."
+                className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <MultiSelectDropdown
+              label="Asset Class"
+              options={[
+                { value: "Equity", label: "US Equity" },
+                { value: "ETF", label: "US ETF" },
+              ]}
+              selected={assetFilter}
+              onChange={setAssetFilter}
+            />
+            <MultiSelectDropdown
+              label="Broker"
+              options={[
+                { value: "Schwab", label: "Charles Schwab" },
+                { value: "Fidelity", label: "Fidelity" },
+              ]}
+              selected={sourceFilter}
+              onChange={setSourceFilter}
+            />
+            {subTab === "lots" && (
+              <MultiSelectDropdown
+                label="Horizon"
+                options={[
+                  { value: "Short Term", label: "Short Term" },
+                  { value: "Long Term", label: "Long Term" },
+                ]}
+                selected={hpFilter}
+                onChange={setHpFilter}
+              />
+            )}
+            <ExportCsvButton
+              count={subTab === "positions" ? filteredPositions.length : filteredLots.length}
+              onClick={() =>
+                subTab === "positions"
+                  ? downloadCsv("us_positions_usd", filteredPositions, [
+                      { header: "Symbol", value: (p) => p.symbol },
+                      { header: "Asset Class", value: (p) => p.asset_class },
+                      { header: "Source", value: (p) => p.broker_platform },
+                      { header: "Lots", value: (p) => p.lots_count },
+                      { header: "Shares", value: (p) => p.quantity },
+                      { header: "Avg Cost (USD)", value: (p) => p.avg_cost_usd },
+                      { header: "Current Price (USD)", value: (p) => p.current_price_usd },
+                      { header: "Cost Basis (USD)", value: (p) => p.cost_basis_usd },
+                      { header: "Market Value (USD)", value: (p) => p.market_value_usd },
+                      { header: "Gain/Loss (USD)", value: (p) => p.gain_loss_usd },
+                      { header: "Gain/Loss (%)", value: (p) => p.gain_loss_pct },
+                    ])
+                  : downloadCsv("us_tax_lots_usd", filteredLots, [
+                      { header: "Acquired Date", value: (l) => l.acquired_date },
+                      { header: "Symbol", value: (l) => l.symbol },
+                      { header: "Asset Class", value: (l) => l.asset_class },
+                      { header: "Broker / Source", value: (l) => l.broker_platform },
+                      { header: "Share Source", value: (l) => l.share_source },
+                      { header: "Plan ID", value: (l) => l.plan_id },
+                      { header: "Holding Period", value: (l) => l.holding_period },
+                      { header: "Shares", value: (l) => l.quantity },
+                      { header: "Cost/Share (USD)", value: (l) => l.cost_per_share },
+                      { header: "Cost Basis (USD)", value: (l) => l.cost_basis },
+                      { header: "Price (USD)", value: (l) => l.current_price },
+                      { header: "Market Value (USD)", value: (l) => l.market_value },
+                      { header: "Gain/Loss (USD)", value: (l) => l.gain_loss },
+                      { header: "Holding Period Met Date", value: (l) => l.holding_period_met_date },
+                    ])
+              }
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto p-5">
+          {subTab === "positions" ? (
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="pb-3 font-medium">Symbol</th>
+                  <th className="pb-3 font-medium">Source</th>
+                  <th className="pb-3 font-medium">Asset</th>
+                  <th className="pb-3 text-right font-medium">Lots</th>
+                  <th className="pb-3 text-right font-medium">Shares</th>
+                  <th className="pb-3 text-right font-medium">Avg Cost</th>
+                  <th className="pb-3 text-right font-medium">Price</th>
+                  <th className="pb-3 text-right font-medium">Cost Basis</th>
+                  <th className="pb-3 text-right font-medium">Market Value</th>
+                  <th className="pb-3 text-right font-medium">Gain / Loss</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {filteredPositions.map((p) => (
+                  <tr key={`${p.symbol}-${p.broker_platform}`} className="hover:bg-slate-800/30">
+                    <td className="py-3 font-semibold text-white">{p.symbol}</td>
+                    <td className="py-3">
+                      <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                        {p.broker_platform}
+                      </span>
+                    </td>
+                    <td className="py-3">
+                      <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-xs text-sky-300">
+                        {p.asset_class}
+                      </span>
+                    </td>
+                    <td className="py-3 text-right text-slate-300">{p.lots_count}</td>
+                    <td className="py-3 text-right text-slate-300">{fmtNum(p.quantity, 4)}</td>
+                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.avg_cost_usd)}</td>
+                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.current_price_usd)}</td>
+                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.cost_basis_usd)}</td>
+                    <td className="py-3 text-right font-medium text-white">
+                      {fmtUSD(p.market_value_usd)}
+                    </td>
+                    <td
+                      className={`py-3 text-right font-medium ${
+                        p.gain_loss_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {fmtUSD(p.gain_loss_usd)} ({p.gain_loss_pct >= 0 ? "+" : ""}
+                      {p.gain_loss_pct}%)
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-700 bg-slate-900/80 text-sm font-semibold text-white">
+                <tr>
+                  <td colSpan={4} className="py-3 pr-4 text-right text-xs uppercase text-slate-400">
+                    Filtered Totals ({filteredPositions.length} positions)
+                  </td>
+                  <td className="py-3 text-right text-slate-200">
+                    {fmtNum(filteredPositions.reduce((a, p) => a + p.quantity, 0), 4)}
+                  </td>
+                  <td colSpan={2} />
+                  <td className="py-3 text-right text-slate-200">
+                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.cost_basis_usd, 0))}
+                  </td>
+                  <td className="py-3 text-right text-white">
+                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.market_value_usd, 0))}
+                  </td>
+                  <td
+                    className={`py-3 text-right ${
+                      filteredPositions.reduce((a, p) => a + p.gain_loss_usd, 0) >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
+                    }`}
+                  >
+                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.gain_loss_usd, 0))}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          ) : (
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="pb-3 font-medium">Acquired</th>
+                  <th className="pb-3 font-medium">Symbol</th>
+                  <th className="pb-3 font-medium">Source / Plan</th>
+                  <th className="pb-3 font-medium">Horizon</th>
+                  <th className="pb-3 text-right font-medium">Shares</th>
+                  <th className="pb-3 text-right font-medium">Cost/Sh</th>
+                  <th className="pb-3 text-right font-medium">Cost Basis</th>
+                  <th className="pb-3 text-right font-medium">Market Value</th>
+                  <th className="pb-3 text-right font-medium">Gain / Loss</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {filteredLots.map((l) => {
+                  const gl = Number(l.gain_loss);
+                  return (
+                    <tr key={l.id} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 text-slate-300">{l.acquired_date}</td>
+                      <td className="py-2.5 font-medium text-white">
+                        {l.symbol}{" "}
+                        <span className="text-xs text-slate-400">({l.asset_class})</span>
+                      </td>
+                      <td className="py-2.5 text-xs text-slate-300">
+                        <div>{l.broker_platform}</div>
+                        <div className="text-slate-500">
+                          {l.plan_id || l.share_source || ""}
+                          {l.holding_period_met_date ? ` • Met: ${l.holding_period_met_date}` : ""}
+                        </div>
+                      </td>
+                      <td className="py-2.5">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                            l.holding_period.toLowerCase().includes("long")
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-amber-500/15 text-amber-300"
+                          }`}
+                        >
+                          {l.holding_period}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtNum(l.quantity, 4)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtUSD(l.cost_per_share)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtUSD(l.cost_basis)}</td>
+                      <td className="py-2.5 text-right font-medium text-white">
+                        {fmtUSD(l.market_value)}
+                      </td>
+                      <td
+                        className={`py-2.5 text-right font-medium ${
+                          gl >= 0 ? "text-emerald-400" : "text-rose-400"
+                        }`}
+                      >
+                        {fmtUSD(gl)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-700 bg-slate-900/80 text-sm font-semibold text-white">
+                <tr>
+                  <td colSpan={4} className="py-3 pr-4 text-right text-xs uppercase text-slate-400">
+                    Filtered Totals ({filteredLots.length} lots)
+                  </td>
+                  <td className="py-3 text-right text-slate-200">
+                    {fmtNum(filteredLots.reduce((a, l) => a + Number(l.quantity), 0), 4)}
+                  </td>
+                  <td />
+                  <td className="py-3 text-right text-slate-200">
+                    {fmtUSD(filteredLots.reduce((a, l) => a + Number(l.cost_basis), 0))}
+                  </td>
+                  <td className="py-3 text-right text-white">
+                    {fmtUSD(filteredLots.reduce((a, l) => a + Number(l.market_value), 0))}
+                  </td>
+                  <td
+                    className={`py-3 text-right ${
+                      filteredLots.reduce((a, l) => a + Number(l.gain_loss), 0) >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
+                    }`}
+                  >
+                    {fmtUSD(filteredLots.reduce((a, l) => a + Number(l.gain_loss), 0))}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

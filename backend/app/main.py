@@ -1,0 +1,710 @@
+import re
+import shutil
+from decimal import Decimal
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from app.analytics import get_cashflow_reconciliation, get_xirr_analysis
+from app.compare import (
+    compare_mf_sources,
+    get_cdsl_cas_reconciliation,
+    get_groww_stocks_audit,
+    get_holding_horizon_analysis,
+    get_linked_mf_transactions,
+    get_paytm_mf_audit,
+    get_paytm_reconciliation,
+    get_statement_timeline_coverage,
+)
+from app.db import get_connection, init_db
+from app.ingest import DATA_DIR, ingest_directory
+
+app = FastAPI(title="SmartAuditor POC API", version="0.2.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+    ingest_directory()
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+class CreateUserRequest(BaseModel):
+    name: str
+    email: Optional[str] = None
+
+
+def _slugify(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return s or "user"
+
+
+@app.get("/api/users")
+def list_users():
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                u.id, u.name, u.slug, u.email, u.created_at,
+                (SELECT COUNT(*) FROM source_files sf WHERE sf.user_id = u.id) AS files_count,
+                (SELECT COUNT(*) FROM consolidated_holdings ch WHERE ch.user_id = u.id) AS holdings_count,
+                (SELECT COUNT(*) FROM consolidated_transactions ct WHERE ct.user_id = u.id) AS transactions_count
+            FROM users u
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+        return {"users": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/users")
+def create_user(payload: CreateUserRequest):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="User name cannot be empty")
+    base_slug = _slugify(name)
+    conn = get_connection()
+    try:
+        existing_name = conn.execute(
+            "SELECT id FROM users WHERE LOWER(name) = LOWER(?)", (name,)
+        ).fetchone()
+        if existing_name:
+            raise HTTPException(status_code=409, detail=f"User '{name}' already exists")
+
+        slug = base_slug
+        idx = 2
+        while conn.execute("SELECT 1 FROM users WHERE slug = ?", (slug,)).fetchone():
+            slug = f"{base_slug}-{idx}"
+            idx += 1
+
+        cur = conn.execute(
+            "INSERT INTO users (name, slug, email) VALUES (?, ?, ?)",
+            (name, slug, payload.email.strip() if payload.email else None),
+        )
+        conn.commit()
+        user_id = cur.lastrowid
+        (DATA_DIR / "users" / slug).mkdir(parents=True, exist_ok=True)
+        row = conn.execute(
+            "SELECT id, name, slug, email, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return {"user": {**dict(row), "files_count": 0, "holdings_count": 0, "transactions_count": 0}}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/users/{user_id}")
+def delete_user(user_id: int):
+    if user_id == 1:
+        raise HTTPException(status_code=400, detail="Cannot delete primary default user")
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT id, slug FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found")
+        slug = row["slug"]
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+        user_dir = DATA_DIR / "users" / slug
+        if user_dir.exists():
+            shutil.rmtree(user_dir, ignore_errors=True)
+        return {"deleted": user_id}
+    finally:
+        conn.close()
+
+
+@app.post("/api/users/{user_id}/upload")
+async def upload_user_statements(
+    user_id: int,
+    files: List[UploadFile] = File(...),
+    platform: str = Form(default="Auto"),
+):
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT id, name, slug FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        slug = user["slug"]
+    finally:
+        conn.close()
+
+    safe_platform = re.sub(r"[^a-zA-Z0-9_-]+", "_", platform.strip()) or "Auto"
+    dest_dir = DATA_DIR / "users" / slug / safe_platform
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_paths: List[Path] = []
+    skipped_results = []
+    for up in files:
+        fname = Path(up.filename or "upload").name
+        if Path(fname).suffix.lower() not in {".xlsx", ".xls", ".pdf", ".csv", ".tsv", ".txt"}:
+            skipped_results.append({
+                "filename": fname,
+                "status": "error",
+                "error": "Unsupported file type (expected .xlsx, .xls, .pdf, .csv, .tsv, or .txt)",
+            })
+            continue
+        target = dest_dir / fname
+        content = await up.read()
+        target.write_bytes(content)
+        saved_paths.append(target)
+
+    ingest_results = []
+    for p in saved_paths:
+        try:
+            res = ingest_directory(explicit_files=[p], user_id=user_id)
+            ingest_results.extend(res)
+        except Exception as exc:
+            ingest_results.append({
+                "filename": p.name,
+                "status": "error",
+                "error": str(exc),
+            })
+
+    all_results = ingest_results + skipped_results
+    imported_count = sum(1 for r in all_results if r.get("status") == "imported")
+    return {
+        "user_id": user_id,
+        "uploaded": len(saved_paths),
+        "imported_files": imported_count,
+        "results": all_results,
+    }
+
+
+@app.post("/api/ingest/sync")
+def sync_all_files(
+    user_id: int = Query(default=1),
+    platform: str = Query(default="All"),
+    asset_type: str = Query(default="All"),
+    force: bool = Query(default=True),
+):
+    results = ingest_directory(force_reparse=force, platform=platform, asset_type=asset_type, user_id=user_id)
+    imported_count = sum(1 for r in results if r["status"] == "imported")
+    return {
+        "user_id": user_id,
+        "platform": platform,
+        "asset_type": asset_type,
+        "force": force,
+        "imported_files": imported_count,
+        "results": results,
+    }
+
+
+@app.get("/api/dashboard/summary")
+def dashboard_summary(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        # Primary consolidated holdings: all Groww holdings + Paytm Demat Equity/ETF + Zerodha
+        holdings = conn.execute(
+            """
+            SELECT * FROM consolidated_holdings
+            WHERE user_id = ?
+              AND (
+                source_system IN ('Groww', 'Zerodha')
+                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
+              )
+            """,
+            (user_id,),
+        ).fetchall()
+        tx_counts_by_source = {
+            r["source_system"]: r["cnt"]
+            for r in conn.execute(
+                "SELECT source_system, COUNT(*) AS cnt FROM consolidated_transactions WHERE user_id = ? AND market = 'IN' GROUP BY source_system",
+                (user_id,),
+            ).fetchall()
+        }
+        groww_tx_count = tx_counts_by_source.get("Groww", 0)
+        paytm_tx_count = (
+            tx_counts_by_source.get("Paytm_PDF", 0)
+            + tx_counts_by_source.get("Paytm_EQ", 0)
+            + tx_counts_by_source.get("Paytm_ATS", 0)
+        )
+        cams_tx_count = tx_counts_by_source.get("CAMS_PDF", 0) + tx_counts_by_source.get("CAMS_XLS", 0)
+        zerodha_tx_count = tx_counts_by_source.get("Zerodha", 0)
+        total_tx_all_sources = sum(tx_counts_by_source.values())
+
+        groww_direct_invested = Decimal("0")
+        paytm_external_invested = Decimal("0")
+        paytm_stocks_invested = Decimal("0")
+        zerodha_invested = Decimal("0")
+        groww_direct_count = 0
+        paytm_external_count = 0
+        paytm_stocks_value = Decimal("0")
+        paytm_stocks_count = 0
+        zerodha_value = Decimal("0")
+        zerodha_count = 0
+
+        groww_cash_row = conn.execute(
+            "SELECT balance FROM broker_fund_ledger WHERE user_id = ? AND source_platform = 'Groww' ORDER BY transaction_date DESC, id ASC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        paytm_cash_row = conn.execute(
+            "SELECT balance FROM broker_fund_ledger WHERE user_id = ? AND source_platform = 'Paytm Money' ORDER BY transaction_date DESC, id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        groww_cash_balance = float(Decimal(groww_cash_row["balance"])) if groww_cash_row else 0.0
+        paytm_cash_balance = float(Decimal(paytm_cash_row["balance"])) if paytm_cash_row else 0.0
+
+        files = conn.execute(
+            "SELECT id, filename, statement_type, file_hash, rows_parsed, imported_at FROM source_files WHERE user_id = ? ORDER BY id",
+            (user_id,),
+        ).fetchall()
+
+        total_invested = Decimal("0")
+        total_current = Decimal("0")
+        total_pnl = Decimal("0")
+        by_asset_class = {}
+
+        for h in holdings:
+            inv = Decimal(h["invested_value"])
+            cur = Decimal(h["current_value"])
+            pnl = Decimal(h["unrealized_pnl"])
+            total_invested += inv
+            total_current += cur
+            total_pnl += pnl
+
+            if h["source_system"] == "Zerodha":
+                zerodha_invested += inv
+                zerodha_value += cur
+                zerodha_count += 1
+            elif h["source_system"] == "Paytm_PDF":
+                paytm_stocks_invested += inv
+                paytm_stocks_value += cur
+                paytm_stocks_count += 1
+            elif h["source_platform"] == "External":
+                paytm_external_invested += inv
+                paytm_external_count += 1
+            else:
+                groww_direct_invested += inv
+                groww_direct_count += 1
+
+            ac = h["asset_class"]
+            if ac not in by_asset_class:
+                by_asset_class[ac] = {
+                    "asset_class": ac,
+                    "count": 0,
+                    "invested_value": Decimal("0"),
+                    "current_value": Decimal("0"),
+                    "unrealized_pnl": Decimal("0"),
+                }
+            by_asset_class[ac]["count"] += 1
+            by_asset_class[ac]["invested_value"] += inv
+            by_asset_class[ac]["current_value"] += cur
+            by_asset_class[ac]["unrealized_pnl"] += pnl
+
+        pnl_pct = (
+            (total_pnl / total_invested * Decimal("100")).quantize(Decimal("0.01"))
+            if total_invested > 0
+            else Decimal("0.00")
+        )
+
+        breakdown = []
+        for ac, data in sorted(by_asset_class.items(), key=lambda x: x[1]["current_value"], reverse=True):
+            inv = data["invested_value"]
+            cur = data["current_value"]
+            pnl = data["unrealized_pnl"]
+            ac_pnl_pct = (pnl / inv * Decimal("100")).quantize(Decimal("0.01")) if inv > 0 else Decimal("0.00")
+            alloc_pct = (
+                (cur / total_current * Decimal("100")).quantize(Decimal("0.01"))
+                if total_current > 0
+                else Decimal("0.00")
+            )
+            breakdown.append(
+                {
+                    "asset_class": ac,
+                    "holdings_count": data["count"],
+                    "invested_value": float(inv.quantize(Decimal("0.01"))),
+                    "current_value": float(cur.quantize(Decimal("0.01"))),
+                    "unrealized_pnl": float(pnl.quantize(Decimal("0.01"))),
+                    "pnl_pct": float(ac_pnl_pct),
+                    "allocation_pct": float(alloc_pct),
+                }
+            )
+
+        return {
+            "kpis": {
+                "total_invested": float(total_invested.quantize(Decimal("0.01"))),
+                "groww_direct_invested": float(groww_direct_invested.quantize(Decimal("0.01"))),
+                "paytm_external_invested": float(paytm_external_invested.quantize(Decimal("0.01"))),
+                "paytm_stocks_invested": float(paytm_stocks_invested.quantize(Decimal("0.01"))),
+                "zerodha_invested": float(zerodha_invested.quantize(Decimal("0.01"))),
+                "zerodha_value": float(zerodha_value.quantize(Decimal("0.01"))),
+                "zerodha_count": zerodha_count,
+                "zerodha_tx_count": zerodha_tx_count,
+                "groww_direct_count": groww_direct_count,
+                "paytm_external_count": paytm_external_count,
+                "current_value": float(total_current.quantize(Decimal("0.01"))),
+                "paytm_stocks_value": float(paytm_stocks_value.quantize(Decimal("0.01"))),
+                "paytm_stocks_count": paytm_stocks_count,
+                "groww_cash_balance": groww_cash_balance,
+                "paytm_cash_balance": paytm_cash_balance,
+                "unrealized_pnl": float(total_pnl.quantize(Decimal("0.01"))),
+                "pnl_pct": float(pnl_pct),
+                "holdings_count": len(holdings),
+                "transactions_count": groww_tx_count,
+                "paytm_tx_count": paytm_tx_count,
+                "cams_tx_count": cams_tx_count,
+                "total_tx_all_sources": total_tx_all_sources,
+            },
+            "asset_allocation": breakdown,
+            "source_files": [dict(f) for f in files],
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/holdings")
+def list_holdings(
+    user_id: int = Query(default=1),
+    asset_class: Optional[str] = Query(default=None),
+    source_system: Optional[str] = Query(default="Groww"),
+    search: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        query = "SELECT * FROM consolidated_holdings WHERE user_id = ? AND market = 'IN'"
+        params: list = [user_id]
+        if source_system and source_system != "All":
+            query += " AND source_system = ?"
+            params.append(source_system)
+        if asset_class and asset_class != "All":
+            query += " AND asset_class = ?"
+            params.append(asset_class)
+        if search:
+            query += " AND (LOWER(instrument_name) LIKE ? OR LOWER(COALESCE(isin, '')) LIKE ? OR LOWER(COALESCE(folio_no, '')) LIKE ?)"
+            term = f"%{search.lower()}%"
+            params.extend([term, term, term])
+        query += " ORDER BY current_value DESC"
+        rows = conn.execute(query, params).fetchall()
+        return {"items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/transactions")
+def list_transactions(
+    user_id: int = Query(default=1),
+    asset_class: Optional[str] = Query(default=None),
+    source_system: Optional[str] = Query(default="Groww"),
+    transaction_type: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        query = "SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN'"
+        params: list = [user_id]
+        if source_system and source_system != "All":
+            query += " AND source_system = ?"
+            params.append(source_system)
+        if asset_class and asset_class != "All":
+            query += " AND asset_class = ?"
+            params.append(asset_class)
+        if transaction_type and transaction_type != "All":
+            query += " AND transaction_type = ?"
+            params.append(transaction_type)
+        if search:
+            query += " AND (LOWER(instrument_name) LIKE ? OR LOWER(COALESCE(isin, '')) LIKE ? OR LOWER(COALESCE(symbol, '')) LIKE ?)"
+            term = f"%{search.lower()}%"
+            params.extend([term, term, term])
+        query += " ORDER BY execution_date DESC, id DESC"
+        rows = conn.execute(query, params).fetchall()
+        return {"items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/compare/mf")
+def get_mf_comparison(user_id: int = Query(default=1)):
+    return compare_mf_sources(user_id=user_id)
+
+
+@app.get("/api/transactions/linked-mf")
+def linked_mf_transactions(user_id: int = Query(default=1)):
+    return get_linked_mf_transactions(user_id=user_id)
+
+
+@app.get("/api/audit/timeline-coverage")
+def timeline_coverage(user_id: int = Query(default=1)):
+    return get_statement_timeline_coverage(user_id=user_id)
+
+
+@app.get("/api/audit/paytm-reconciliation")
+def paytm_reconciliation(user_id: int = Query(default=1)):
+    return get_paytm_reconciliation(user_id=user_id)
+
+
+@app.get("/api/audit/groww-stocks")
+def groww_stocks_audit(user_id: int = Query(default=1)):
+    return get_groww_stocks_audit(user_id=user_id)
+
+
+@app.get("/api/audit/paytm-mf")
+def paytm_mf_audit(user_id: int = Query(default=1)):
+    return get_paytm_mf_audit(user_id=user_id)
+
+
+@app.get("/api/analytics/holding-horizon")
+def holding_horizon_analysis(user_id: int = Query(default=1)):
+    return get_holding_horizon_analysis(user_id=user_id)
+
+
+@app.get("/api/analytics/xirr")
+def xirr_analysis(user_id: int = Query(default=1)):
+    return get_xirr_analysis(user_id=user_id)
+
+
+@app.get("/api/audit/cashflow-reconciliation")
+def cashflow_reconciliation(user_id: int = Query(default=1)):
+    return get_cashflow_reconciliation(user_id=user_id)
+
+
+@app.get("/api/audit/cdsl-cas")
+def cdsl_cas_audit(user_id: int = Query(default=1), as_of_date: Optional[str] = Query(default=None)):
+    return get_cdsl_cas_reconciliation(user_id=user_id, as_of_date=as_of_date)
+
+
+@app.get("/api/us/portfolio")
+def us_portfolio(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        lots = conn.execute(
+            """
+            SELECT * FROM us_stock_lots
+            WHERE user_id = ?
+            ORDER BY acquired_date DESC, id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+
+        total_inv = Decimal("0")
+        total_cur = Decimal("0")
+        total_pnl = Decimal("0")
+        total_shares = Decimal("0")
+        st_inv = Decimal("0")
+        st_cur = Decimal("0")
+        st_pnl = Decimal("0")
+        lt_inv = Decimal("0")
+        lt_cur = Decimal("0")
+        lt_pnl = Decimal("0")
+
+        by_asset: dict = {}
+        by_source: dict = {}
+        positions_map: dict = {}
+
+        for r in lots:
+            qty = Decimal(str(r["quantity"]))
+            inv = Decimal(str(r["cost_basis"]))
+            cur = Decimal(str(r["market_value"]))
+            pnl = Decimal(str(r["gain_loss"]))
+            cur_price = Decimal(str(r["current_price"]))
+
+            total_inv += inv
+            total_cur += cur
+            total_pnl += pnl
+            total_shares += qty
+
+            if "long" in str(r["holding_period"]).lower():
+                lt_inv += inv
+                lt_cur += cur
+                lt_pnl += pnl
+            else:
+                st_inv += inv
+                st_cur += cur
+                st_pnl += pnl
+
+            ac = r["asset_class"]
+            a_b = by_asset.setdefault(ac, {"asset_class": ac, "invested_usd": Decimal("0"), "current_usd": Decimal("0"), "pnl_usd": Decimal("0"), "lots_count": 0})
+            a_b["invested_usd"] += inv
+            a_b["current_usd"] += cur
+            a_b["pnl_usd"] += pnl
+            a_b["lots_count"] += 1
+
+            src = r["broker_platform"]
+            s_b = by_source.setdefault(src, {"source": src, "invested_usd": Decimal("0"), "current_usd": Decimal("0"), "pnl_usd": Decimal("0"), "lots_count": 0})
+            s_b["invested_usd"] += inv
+            s_b["current_usd"] += cur
+            s_b["pnl_usd"] += pnl
+            s_b["lots_count"] += 1
+
+            pkey = (r["symbol"], r["asset_class"], r["broker_platform"])
+            pos = positions_map.setdefault(
+                pkey,
+                {
+                    "symbol": r["symbol"],
+                    "instrument_name": r["instrument_name"],
+                    "asset_class": r["asset_class"],
+                    "broker_platform": r["broker_platform"],
+                    "source_system": r["source_system"],
+                    "quantity": Decimal("0"),
+                    "cost_basis_usd": Decimal("0"),
+                    "market_value_usd": Decimal("0"),
+                    "gain_loss_usd": Decimal("0"),
+                    "current_price_usd": cur_price,
+                    "latest_date": r["acquired_date"],
+                    "lots_count": 0,
+                    "st_value_usd": Decimal("0"),
+                    "lt_value_usd": Decimal("0"),
+                },
+            )
+            pos["quantity"] += qty
+            pos["cost_basis_usd"] += inv
+            pos["market_value_usd"] += cur
+            pos["gain_loss_usd"] += pnl
+            pos["lots_count"] += 1
+            if "long" in str(r["holding_period"]).lower():
+                pos["lt_value_usd"] += cur
+            else:
+                pos["st_value_usd"] += cur
+            if str(r["acquired_date"]) >= str(pos["latest_date"]):
+                pos["latest_date"] = r["acquired_date"]
+                pos["current_price_usd"] = cur_price
+
+        positions = []
+        for p in positions_map.values():
+            q = p["quantity"]
+            cb = p["cost_basis_usd"]
+            mv = p["market_value_usd"]
+            gl = p["gain_loss_usd"]
+            positions.append(
+                {
+                    "symbol": p["symbol"],
+                    "instrument_name": p["instrument_name"],
+                    "asset_class": p["asset_class"],
+                    "broker_platform": p["broker_platform"],
+                    "source_system": p["source_system"],
+                    "quantity": float(q),
+                    "avg_cost_usd": float((cb / q).quantize(Decimal("0.0001"))) if q > 0 else 0.0,
+                    "current_price_usd": float(p["current_price_usd"]),
+                    "cost_basis_usd": float(cb),
+                    "market_value_usd": float(mv),
+                    "gain_loss_usd": float(gl),
+                    "gain_loss_pct": float(((gl / cb) * Decimal("100")).quantize(Decimal("0.01"))) if cb > 0 else 0.0,
+                    "lots_count": p["lots_count"],
+                    "st_value_usd": float(p["st_value_usd"]),
+                    "lt_value_usd": float(p["lt_value_usd"]),
+                }
+            )
+        positions.sort(key=lambda x: x["market_value_usd"], reverse=True)
+
+        asset_list = [
+            {
+                "asset_class": v["asset_class"],
+                "invested_usd": float(v["invested_usd"]),
+                "current_usd": float(v["current_usd"]),
+                "pnl_usd": float(v["pnl_usd"]),
+                "pct_of_portfolio": float(((v["current_usd"] / total_cur) * Decimal("100")).quantize(Decimal("0.01"))) if total_cur > 0 else 0.0,
+                "lots_count": v["lots_count"],
+            }
+            for v in by_asset.values()
+        ]
+        source_list = [
+            {
+                "source": v["source"],
+                "invested_usd": float(v["invested_usd"]),
+                "current_usd": float(v["current_usd"]),
+                "pnl_usd": float(v["pnl_usd"]),
+                "pct_of_portfolio": float(((v["current_usd"] / total_cur) * Decimal("100")).quantize(Decimal("0.01"))) if total_cur > 0 else 0.0,
+                "lots_count": v["lots_count"],
+            }
+            for v in by_source.values()
+        ]
+
+        return {
+            "currency": "USD",
+            "summary": {
+                "total_invested_usd": float(total_inv),
+                "current_value_usd": float(total_cur),
+                "unrealized_pnl_usd": float(total_pnl),
+                "pnl_pct": float(((total_pnl / total_inv) * Decimal("100")).quantize(Decimal("0.01"))) if total_inv > 0 else 0.0,
+                "total_shares": float(total_shares),
+                "positions_count": len(positions),
+                "lots_count": len(lots),
+                "st_invested_usd": float(st_inv),
+                "st_current_usd": float(st_cur),
+                "st_pnl_usd": float(st_pnl),
+                "st_pct": float(((st_cur / total_cur) * Decimal("100")).quantize(Decimal("0.01"))) if total_cur > 0 else 0.0,
+                "lt_invested_usd": float(lt_inv),
+                "lt_current_usd": float(lt_cur),
+                "lt_pnl_usd": float(lt_pnl),
+                "lt_pct": float(((lt_cur / total_cur) * Decimal("100")).quantize(Decimal("0.01"))) if total_cur > 0 else 0.0,
+            },
+            "by_asset_class": asset_list,
+            "by_source": source_list,
+            "positions": positions,
+            "lots": [dict(l) for l in lots],
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/fund-ledger")
+def get_fund_ledger(
+    user_id: int = Query(default=1),
+    source_platform: Optional[str] = Query(default=None),
+    segment_type: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        base_query = "SELECT * FROM broker_fund_ledger WHERE user_id = ?"
+        base_params: list = [user_id]
+        if source_platform and source_platform != "All":
+            base_query += " AND source_platform = ?"
+            base_params.append(source_platform)
+        all_rows = conn.execute(base_query + " ORDER BY transaction_date DESC, id ASC", base_params).fetchall()
+
+        total_deposits = Decimal("0")
+        total_withdrawals = Decimal("0")
+        total_settlement_debits = Decimal("0")
+        total_settlement_credits = Decimal("0")
+
+        for r in all_rows:
+            seg = (r["segment_type"] or "").upper()
+            deb = Decimal(r["debit"])
+            crd = Decimal(r["credit"])
+            if "UPI" in seg or "DEPOSIT" in seg:
+                total_deposits += crd
+            elif "PAYOUT" in seg or "WITHDRAW" in seg:
+                total_withdrawals += deb
+            elif "SETTLEMENT" in seg:
+                total_settlement_debits += deb
+                total_settlement_credits += crd
+
+        latest_balance = Decimal(all_rows[0]["balance"]) if all_rows else Decimal("0")
+
+        query = base_query
+        params = list(base_params)
+        if segment_type and segment_type != "All":
+            query += " AND segment_type = ?"
+            params.append(segment_type)
+        query += " ORDER BY transaction_date DESC, id ASC"
+        filtered = [dict(r) for r in conn.execute(query, params).fetchall()]
+
+        return {
+            "summary": {
+                "total_deposits": float(total_deposits.quantize(Decimal("0.01"))),
+                "total_withdrawals": float(total_withdrawals.quantize(Decimal("0.01"))),
+                "total_settlement_debits": float(total_settlement_debits.quantize(Decimal("0.01"))),
+                "total_settlement_credits": float(total_settlement_credits.quantize(Decimal("0.01"))),
+                "latest_balance": float(latest_balance.quantize(Decimal("0.01"))),
+                "entries_count": len(all_rows),
+            },
+            "items": filtered,
+        }
+    finally:
+        conn.close()

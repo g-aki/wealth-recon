@@ -1,0 +1,668 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.db import get_connection
+
+
+def _norm_folio(folio: str | None) -> str:
+    if not folio:
+        return ""
+    return re.sub(r"\s+", "", folio).split("/")[0]
+
+
+def _norm_name(name: str | None) -> str:
+    if not name:
+        return ""
+    s = name.lower()
+    s = re.sub(r"\b(direct|plan|growth|regular|fund)\b", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def compute_xirr(cashflows: List[Tuple[date, float]]) -> Optional[float]:
+    """Compute annualized XIRR (%) using Newton-Raphson with bisection fallback."""
+    cleaned = [(d, float(amt)) for d, amt in cashflows if abs(float(amt)) > 1e-6]
+    if len(cleaned) < 2:
+        return None
+    has_neg = any(a < 0 for _, a in cleaned)
+    has_pos = any(a > 0 for _, a in cleaned)
+    if not (has_neg and has_pos):
+        return None
+
+    cleaned.sort(key=lambda x: x[0])
+    d0 = cleaned[0][0]
+    d_last = cleaned[-1][0]
+    if (d_last - d0).days < 30:
+        return None
+
+    times = [((d - d0).days / 365.0) for d, _ in cleaned]
+    amounts = [a for _, a in cleaned]
+
+    def npv(rate: float) -> float:
+        base = 1.0 + rate
+        if base <= 1e-9:
+            return float("inf")
+        return sum(a / (base ** t) for a, t in zip(amounts, times))
+
+    def d_npv(rate: float) -> float:
+        base = 1.0 + rate
+        if base <= 1e-9:
+            return 0.0
+        return sum(-t * a / (base ** (t + 1.0)) for a, t in zip(amounts, times))
+
+    # Newton-Raphson attempt
+    r = 0.12
+    for _ in range(60):
+        val = npv(r)
+        if abs(val) < 1e-5:
+            if -0.99 < r < 10.0:
+                return round(r * 100.0, 2)
+            break
+        deriv = d_npv(r)
+        if abs(deriv) < 1e-12:
+            break
+        nxt = r - val / deriv
+        if nxt <= -0.99 or nxt > 10.0:
+            break
+        if abs(nxt - r) < 1e-7:
+            return round(nxt * 100.0, 2)
+        r = nxt
+
+    # Bisection fallback
+    lo, hi = -0.95, 5.0
+    f_lo, f_hi = npv(lo), npv(hi)
+    if f_lo * f_hi > 0:
+        return None
+    for _ in range(100):
+        mid = (lo + hi) / 2.0
+        f_mid = npv(mid)
+        if abs(f_mid) < 1e-5 or (hi - lo) < 1e-7:
+            return round(mid * 100.0, 2)
+        if f_lo * f_mid <= 0:
+            hi, f_hi = mid, f_mid
+        else:
+            lo, f_lo = mid, f_mid
+    return None
+
+
+def _classify_ledger_cashflow(r: Dict[str, Any]) -> Optional[str]:
+    seg = str(r.get("segment_type") or "").upper()
+    ttype = str(r.get("transaction_type") or "").upper()
+    narr = str(r.get("narration") or "").upper()
+    if seg in ("DEPOSIT", "PAYIN", "UPI", "PAYU_DEPOSIT", "GROWW_UPI", "PAYTM_DEPOSIT"):
+        return "DEPOSIT"
+    if seg in ("WITHDRAWAL", "PAYOUT", "GROWW_WITHDRAW", "STOCK_PAYOUT", "PAYTM_WITHDRAWAL"):
+        return "WITHDRAWAL"
+    if "ADD FUNDS" in narr or "FUNDS ADDED" in narr or "DEPOSIT" in ttype or "RECIEPT" in ttype or "RECEIPT BANK" in ttype:
+        return "DEPOSIT"
+    if "WITHDRAW" in narr or "PAYOUT" in ttype or "PAYMENT BANK" in ttype:
+        return "WITHDRAWAL"
+    return None
+
+
+def _tx_to_cf(txs: List[Dict[str, Any]]) -> List[Tuple[date, float]]:
+    cfs: List[Tuple[date, float]] = []
+    for t in txs:
+        dt = date.fromisoformat(str(t["execution_date"]))
+        amt = float(Decimal(str(t["gross_amount"])))
+        if t["transaction_type"] == "BUY":
+            cfs.append((dt, -abs(amt)))
+        elif t["transaction_type"] == "SELL":
+            cfs.append((dt, abs(amt)))
+    return cfs
+
+
+def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, Any]:
+    today = date.fromisoformat(as_of) if as_of else date.today()
+    conn = get_connection()
+    try:
+        holdings = conn.execute(
+            """
+            SELECT * FROM consolidated_holdings
+            WHERE user_id = ? AND market = 'IN'
+              AND (
+                source_system IN ('Groww', 'Zerodha')
+                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
+              )
+            """,
+            (user_id,),
+        ).fetchall()
+
+        in_txs = conn.execute(
+            "SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN' ORDER BY execution_date ASC, id ASC",
+            (user_id,),
+        ).fetchall()
+
+        ledger_rows = conn.execute(
+            "SELECT * FROM broker_fund_ledger WHERE user_id = ? ORDER BY transaction_date ASC, id ASC",
+            (user_id,),
+        ).fetchall()
+
+        us_lots = conn.execute(
+            "SELECT * FROM us_stock_lots WHERE user_id = ? ORDER BY acquired_date ASC, id ASC",
+            (user_id,),
+        ).fetchall()
+
+        # Partition India transactions by source
+        groww_txs = [t for t in in_txs if t["source_system"] == "Groww"]
+        paytm_eq = [t for t in in_txs if t["source_system"] == "Paytm_EQ"]
+        eq_keys = {(t["execution_date"], t["isin"], t["transaction_type"]) for t in paytm_eq}
+        paytm_ats_gap = [
+            t for t in in_txs
+            if t["source_system"] == "Paytm_ATS"
+            and (t["execution_date"], t["isin"], t["transaction_type"]) not in eq_keys
+        ]
+        paytm_mf_txs = [t for t in in_txs if t["source_system"] == "Paytm_PDF" and t["asset_class"] == "Mutual Fund"]
+        cams_mf_txs = [t for t in in_txs if t["source_system"] == "CAMS_PDF" and t["asset_class"] == "Mutual Fund"]
+        zerodha_txs = [t for t in in_txs if t["source_system"] == "Zerodha"]
+
+        # Platform-level cashflow XIRR (transaction-based)
+        groww_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Groww"), 0.0)
+        groww_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Groww"), 0.0)
+        paytm_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Paytm_PDF"), 0.0)
+        paytm_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Paytm_PDF"), 0.0)
+        zerodha_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Zerodha"), 0.0)
+        zerodha_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Zerodha"), 0.0)
+
+        groww_cfs = _tx_to_cf(groww_txs) + ([(today, groww_cur)] if groww_cur > 0 else [])
+        paytm_cfs = _tx_to_cf(paytm_eq + paytm_ats_gap + paytm_mf_txs) + ([(today, paytm_cur)] if paytm_cur > 0 else [])
+        zerodha_cfs = _tx_to_cf(zerodha_txs) + ([(today, zerodha_cur)] if zerodha_cur > 0 else [])
+
+        # Ledger cashflow XIRR (bank deposits/withdrawals to broker wallets)
+        def _ledger_xirr(platform_name: str, terminal_holdings: float) -> Optional[float]:
+            p_rows = [r for r in ledger_rows if r["source_platform"] == platform_name]
+            if not p_rows:
+                return None
+            cfs: List[Tuple[date, float]] = []
+            latest_bal = float(Decimal(str(p_rows[-1]["balance"])))
+            for r in p_rows:
+                kind = _classify_ledger_cashflow(r)
+                dt = date.fromisoformat(str(r["transaction_date"]))
+                cr = float(Decimal(str(r["credit"])))
+                dr = float(Decimal(str(r["debit"])))
+                if kind == "DEPOSIT" and cr > 0:
+                    cfs.append((dt, -cr))
+                elif kind == "WITHDRAWAL" and dr > 0:
+                    cfs.append((dt, dr))
+            if terminal_holdings + latest_bal > 0:
+                cfs.append((today, terminal_holdings + latest_bal))
+            return compute_xirr(cfs)
+
+        all_in_cur = groww_cur + paytm_cur + zerodha_cur
+        all_in_inv = groww_inv + paytm_inv + zerodha_inv
+        all_in_cfs = _tx_to_cf(groww_txs + paytm_eq + paytm_ats_gap + paytm_mf_txs + zerodha_txs)
+        if all_in_cur > 0:
+            all_in_cfs.append((today, all_in_cur))
+
+        # Per-holding India XIRR
+        cams_by_folio: Dict[str, List[Dict[str, Any]]] = {}
+        for t in cams_mf_txs:
+            cams_by_folio.setdefault(_norm_folio(t.get("folio_no")), []).append(t)
+
+        groww_eq_by_isin: Dict[str, List[Dict[str, Any]]] = {}
+        for t in groww_txs:
+            if t.get("isin") and t["asset_class"] != "Mutual Fund":
+                groww_eq_by_isin.setdefault(t["isin"], []).append(t)
+
+        paytm_eq_by_isin: Dict[str, List[Dict[str, Any]]] = {}
+        for t in paytm_eq + paytm_ats_gap:
+            if t.get("isin"):
+                paytm_eq_by_isin.setdefault(t["isin"], []).append(t)
+
+        zerodha_by_isin: Dict[str, List[Dict[str, Any]]] = {}
+        for t in zerodha_txs:
+            if t.get("isin"):
+                zerodha_by_isin.setdefault(t["isin"], []).append(t)
+
+        holding_xirrs: List[Dict[str, Any]] = []
+        for h in holdings:
+            inv = float(Decimal(str(h["invested_value"])))
+            cur = float(Decimal(str(h["current_value"])))
+            matched_txs: List[Dict[str, Any]] = []
+            if h["source_system"] == "Zerodha":
+                matched_txs = zerodha_by_isin.get(h.get("isin") or "", [])
+            elif h["source_system"] == "Paytm_PDF":
+                matched_txs = paytm_eq_by_isin.get(h.get("isin") or "", [])
+            elif h["asset_class"] != "Mutual Fund":
+                matched_txs = groww_eq_by_isin.get(h.get("isin") or "", [])
+            else:
+                folio = _norm_folio(h.get("folio_no"))
+                cand = cams_by_folio.get(folio, [])
+                if cand:
+                    h_words = set(_norm_name(h["instrument_name"]).split())
+                    by_name: Dict[str, List[Dict[str, Any]]] = {}
+                    for c in cand:
+                        by_name.setdefault(c["instrument_name"], []).append(c)
+                    best_name = max(by_name.keys(), key=lambda nm: len(h_words & set(_norm_name(nm).split())))
+                    matched_txs = by_name[best_name]
+                else:
+                    nm = _norm_name(h["instrument_name"])
+                    matched_txs = [t for t in groww_txs if t["asset_class"] == "Mutual Fund" and _norm_name(t["instrument_name"]) == nm]
+
+            cfs = _tx_to_cf(matched_txs)
+            if cur > 0:
+                cfs.append((today, cur))
+            xirr_val = compute_xirr(cfs)
+            first_dt = str(matched_txs[0]["execution_date"]) if matched_txs else None
+            days_held = (today - date.fromisoformat(first_dt)).days if first_dt else None
+            abs_ret = round(((cur - inv) / inv) * 100.0, 2) if inv > 0 else 0.0
+
+            holding_xirrs.append(
+                {
+                    "instrument_name": h["instrument_name"],
+                    "platform": "Zerodha" if h["source_system"] == "Zerodha" else ("Paytm Money" if h["source_platform"] in ("Paytm Money", "External") else "Groww"),
+                    "asset_class": h["asset_class"],
+                    "invested_value": round(inv, 2),
+                    "current_value": round(cur, 2),
+                    "abs_return_pct": abs_ret,
+                    "xirr_pct": xirr_val,
+                    "first_buy_date": first_dt,
+                    "days_held": days_held,
+                }
+            )
+        holding_xirrs.sort(key=lambda x: x["current_value"], reverse=True)
+
+        # US Portfolio XIRR (USD)
+        us_cfs: List[Tuple[date, float]] = []
+        us_inv = 0.0
+        us_cur = 0.0
+        us_by_sym: Dict[str, List[Tuple[date, float]]] = {}
+        us_sym_totals: Dict[str, Dict[str, float]] = {}
+
+        for lot in us_lots:
+            dt = date.fromisoformat(str(lot["acquired_date"]))
+            cb = float(Decimal(str(lot["cost_basis"])))
+            mv = float(Decimal(str(lot["market_value"])))
+            sym = lot["symbol"]
+            us_inv += cb
+            us_cur += mv
+            us_cfs.append((dt, -cb))
+            us_by_sym.setdefault(sym, []).append((dt, -cb))
+            t = us_sym_totals.setdefault(sym, {"invested": 0.0, "current": 0.0})
+            t["invested"] += cb
+            t["current"] += mv
+
+        if us_cur > 0:
+            us_cfs.append((today, us_cur))
+        us_xirr = compute_xirr(us_cfs)
+
+        us_positions_xirr = []
+        for sym, cfs in us_by_sym.items():
+            tot = us_sym_totals[sym]
+            pos_cfs = list(cfs) + ([(today, tot["current"])] if tot["current"] > 0 else [])
+            us_positions_xirr.append(
+                {
+                    "symbol": sym,
+                    "invested_usd": round(tot["invested"], 2),
+                    "current_usd": round(tot["current"], 2),
+                    "abs_return_pct": round(((tot["current"] - tot["invested"]) / tot["invested"]) * 100.0, 2) if tot["invested"] > 0 else 0.0,
+                    "xirr_pct": compute_xirr(pos_cfs),
+                }
+            )
+
+        return {
+            "as_of_date": today.isoformat(),
+            "portfolio_in": {
+                "invested": round(all_in_inv, 2),
+                "current_value": round(all_in_cur, 2),
+                "abs_return_pct": round(((all_in_cur - all_in_inv) / all_in_inv) * 100.0, 2) if all_in_inv > 0 else 0.0,
+                "xirr_pct": compute_xirr(all_in_cfs),
+            },
+            "by_platform_in": {
+                "Groww": {
+                    "invested": round(groww_inv, 2),
+                    "current_value": round(groww_cur, 2),
+                    "abs_return_pct": round(((groww_cur - groww_inv) / groww_inv) * 100.0, 2) if groww_inv > 0 else 0.0,
+                    "tx_xirr_pct": compute_xirr(groww_cfs),
+                    "ledger_xirr_pct": _ledger_xirr("Groww", groww_cur),
+                },
+                "Paytm Money": {
+                    "invested": round(paytm_inv, 2),
+                    "current_value": round(paytm_cur, 2),
+                    "abs_return_pct": round(((paytm_cur - paytm_inv) / paytm_inv) * 100.0, 2) if paytm_inv > 0 else 0.0,
+                    "tx_xirr_pct": compute_xirr(paytm_cfs),
+                    "ledger_xirr_pct": _ledger_xirr("Paytm Money", paytm_cur),
+                },
+                "Zerodha": {
+                    "invested": round(zerodha_inv, 2),
+                    "current_value": round(zerodha_cur, 2),
+                    "abs_return_pct": round(((zerodha_cur - zerodha_inv) / zerodha_inv) * 100.0, 2) if zerodha_inv > 0 else 0.0,
+                    "tx_xirr_pct": compute_xirr(zerodha_cfs),
+                    "ledger_xirr_pct": None,
+                },
+            },
+            "portfolio_us": {
+                "invested_usd": round(us_inv, 2),
+                "current_value_usd": round(us_cur, 2),
+                "abs_return_pct": round(((us_cur - us_inv) / us_inv) * 100.0, 2) if us_inv > 0 else 0.0,
+                "xirr_pct": us_xirr,
+                "by_symbol": us_positions_xirr,
+            },
+            "holdings": holding_xirrs,
+        }
+    finally:
+        conn.close()
+
+
+def get_cashflow_reconciliation(user_id: int = 1) -> Dict[str, Any]:
+    """3-Way Cashflow Audit: Bank Statements <-> Broker Fund Ledgers <-> Holdings."""
+    conn = get_connection()
+    try:
+        bank_rows = conn.execute(
+            "SELECT * FROM bank_transactions WHERE user_id = ? ORDER BY transaction_date DESC, id DESC",
+            (user_id,),
+        ).fetchall()
+
+        ledger_rows = conn.execute(
+            "SELECT * FROM broker_fund_ledger WHERE user_id = ? ORDER BY transaction_date ASC, id ASC",
+            (user_id,),
+        ).fetchall()
+
+        holdings = conn.execute(
+            """
+            SELECT * FROM consolidated_holdings
+            WHERE user_id = ? AND market = 'IN'
+              AND (
+                source_system IN ('Groww', 'Zerodha')
+                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
+              )
+            """,
+            (user_id,),
+        ).fetchall()
+
+        # Leg 2: Broker Fund Ledgers (Groww & Paytm Money)
+        broker_summary: Dict[str, Dict[str, Any]] = {}
+        ledger_deposits: List[Dict[str, Any]] = []
+        for r in ledger_rows:
+            plat = r["source_platform"]
+            b = broker_summary.setdefault(
+                plat,
+                {
+                    "platform": plat,
+                    "deposits": 0.0,
+                    "withdrawals": 0.0,
+                    "net_cash_in": 0.0,
+                    "latest_balance": 0.0,
+                    "entries_count": 0,
+                },
+            )
+            kind = _classify_ledger_cashflow(r)
+            cr = float(Decimal(str(r["credit"])))
+            dr = float(Decimal(str(r["debit"])))
+            bal = float(Decimal(str(r["balance"])))
+            b["entries_count"] += 1
+            b["latest_balance"] = bal
+
+            if kind == "DEPOSIT" and cr > 0:
+                b["deposits"] += cr
+                ledger_deposits.append({"platform": plat, "date": str(r["transaction_date"]), "amount": cr, "type": "DEPOSIT", "matched": False})
+            elif kind == "WITHDRAWAL" and dr > 0:
+                b["withdrawals"] += dr
+                ledger_deposits.append({"platform": plat, "date": str(r["transaction_date"]), "amount": dr, "type": "WITHDRAWAL", "matched": False})
+
+        for b in broker_summary.values():
+            b["deposits"] = round(b["deposits"], 2)
+            b["withdrawals"] = round(b["withdrawals"], 2)
+            b["net_cash_in"] = round(b["deposits"] - b["withdrawals"], 2)
+            b["latest_balance"] = round(b["latest_balance"], 2)
+
+        # Also load MF BUY/SELL and IPO/Bond BUY transactions (direct UPI/ASBA payments bypass Broker Stocks Wallet)
+        direct_orders = conn.execute(
+            """
+            SELECT source_system, asset_class, transaction_type, execution_date, gross_amount, instrument_name
+            FROM consolidated_transactions
+            WHERE user_id = ? AND market = 'IN'
+              AND (
+                (asset_class = 'Mutual Fund' AND transaction_type IN ('BUY', 'SELL') AND source_system IN ('Groww', 'Paytm_PDF', 'CAMS_PDF', 'CAMS_XLS'))
+                OR (asset_class IN ('Equity', 'Bond') AND transaction_type = 'BUY' AND source_system IN ('Groww', 'Paytm_EQ', 'Zerodha'))
+              )
+            ORDER BY execution_date ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        mf_buy_pool = [
+            {
+                "platform": "Paytm Money" if r["source_system"] == "Paytm_PDF" else ("Groww" if r["source_system"] == "Groww" else "Mutual Fund / RTA"),
+                "date": str(r["execution_date"]),
+                "amount": float(Decimal(str(r["gross_amount"]))),
+                "matched": False,
+            }
+            for r in direct_orders
+            if r["asset_class"] == "Mutual Fund" and r["transaction_type"] == "BUY"
+        ]
+        mf_sell_pool = [
+            {
+                "date": str(r["execution_date"]),
+                "amount": float(Decimal(str(r["gross_amount"]))),
+                "matched": False,
+            }
+            for r in direct_orders
+            if r["asset_class"] == "Mutual Fund" and r["transaction_type"] == "SELL"
+        ]
+        ipo_bond_pool = [
+            {
+                "date": str(r["execution_date"]),
+                "amount": float(Decimal(str(r["gross_amount"]))),
+                "matched": False,
+            }
+            for r in direct_orders
+            if r["asset_class"] in ("Equity", "Bond") and r["transaction_type"] == "BUY"
+        ]
+
+        # Build pool of bank REVERSAL credits so failed/reversed UPI debits are marked SETTLED
+        import re as _re
+
+        def _extract_refs(text: str) -> set[str]:
+            return set(_re.findall(r"\b\d{10,16}\b", text or ""))
+
+        reversal_pool = [
+            {
+                "bank_name": bt["bank_name"],
+                "date": str(bt["transaction_date"]),
+                "amount": float(Decimal(str(bt["credit"]))),
+                "refs": _extract_refs(str(bt["narration"] or "")) | _extract_refs(str(bt.get("reference_no") or "")),
+                "matched": False,
+            }
+            for bt in bank_rows
+            if bt["category"] == "REVERSAL" and float(Decimal(str(bt["credit"]))) > 0
+        ]
+
+        # Pre-pass 1: exact reference number match across ALL BROKER_TRANSFER debits first
+        # so an unrelated debit never steals a reversal via fuzzy date matching.
+        reversed_bt_ids: set[int] = set()
+        for bt in bank_rows:
+            if bt["category"] != "BROKER_TRANSFER":
+                continue
+            dr = float(Decimal(str(bt["debit"])))
+            if dr <= 0:
+                continue
+            bt_refs = _extract_refs(str(bt["narration"] or "")) | _extract_refs(str(bt.get("reference_no") or ""))
+            if not bt_refs:
+                continue
+            for rv in reversal_pool:
+                if rv["matched"] or abs(rv["amount"] - dr) >= 0.05:
+                    continue
+                if bt_refs & rv["refs"]:
+                    rv["matched"] = True
+                    reversed_bt_ids.add(bt["id"])
+                    break
+
+        # Pre-pass 2: same bank + same amount + reversal on or after debit (0..7 days)
+        for bt in bank_rows:
+            if bt["category"] != "BROKER_TRANSFER" or bt["id"] in reversed_bt_ids:
+                continue
+            dr = float(Decimal(str(bt["debit"])))
+            if dr <= 0:
+                continue
+            b_dt = date.fromisoformat(str(bt["transaction_date"]))
+            for rv in reversal_pool:
+                if rv["matched"] or rv["bank_name"] != bt["bank_name"] or abs(rv["amount"] - dr) >= 0.05:
+                    continue
+                r_dt = date.fromisoformat(rv["date"])
+                if 0 <= (r_dt - b_dt).days <= 7:
+                    rv["matched"] = True
+                    reversed_bt_ids.add(bt["id"])
+                    break
+
+        # Leg 1: Bank Transactions matching Broker Transfers (Wallet OR Direct MF SIP/Lumpsum)
+        bank_to_brokers = 0.0
+        bank_from_brokers = 0.0
+        bank_dividends = 0.0
+        matched_transfers = 0
+        unmatched_bank_transfers = 0
+        transfer_items: List[Dict[str, Any]] = []
+
+        for bt in bank_rows:
+            dr = float(Decimal(str(bt["debit"])))
+            cr = float(Decimal(str(bt["credit"])))
+            cat = bt["category"]
+            if cat == "DIVIDEND":
+                bank_dividends += cr
+            elif cat == "BROKER_TRANSFER":
+                amt = dr if dr > 0 else cr
+                ttype = "DEPOSIT" if dr > 0 else "WITHDRAWAL"
+                b_dt = date.fromisoformat(str(bt["transaction_date"]))
+                plat = bt.get("matched_platform")
+
+                if bt["id"] in reversed_bt_ids:
+                    transfer_items.append(
+                        {
+                            "bank_name": bt["bank_name"],
+                            "date": str(bt["transaction_date"]),
+                            "platform": plat or "Unknown",
+                            "direction": "TO_BROKER",
+                            "amount": round(amt, 2),
+                            "narration": bt["narration"],
+                            "status": "SETTLED",
+                        }
+                    )
+                    continue
+
+                bank_to_brokers += dr
+                bank_from_brokers += cr
+
+                match_found = False
+                for ld in ledger_deposits:
+                    if ld["matched"] or ld["type"] != ttype:
+                        continue
+                    if plat and ld["platform"] != plat:
+                        continue
+                    if abs(ld["amount"] - amt) <= 1.0:
+                        l_dt = date.fromisoformat(ld["date"])
+                        if abs((l_dt - b_dt).days) <= 3:
+                            ld["matched"] = True
+                            match_found = True
+                            break
+
+                # Fallback 1: direct UPI MF purchase (ICCL/Groww/Paytm MF) matched to MF BUY order
+                # Allow 0.02% tolerance (min ₹2) to account for 0.005% RTA stamp duty deducted from gross_amount
+                if not match_found and dr > 0:
+                    tol = max(2.0, amt * 0.0002)
+                    for mf in mf_buy_pool:
+                        if mf["matched"]:
+                            continue
+                        if abs(mf["amount"] - amt) <= tol:
+                            m_dt = date.fromisoformat(mf["date"])
+                            if abs((m_dt - b_dt).days) <= 5:
+                                mf["matched"] = True
+                                match_found = True
+                                break
+
+                # Fallback 2: IPO / Bond / NCD / NFO ASBA or UPI purchase matched to Equity/Bond BUY order
+                if not match_found and dr > 0 and plat in ("IPO / Bond", "Mutual Fund / RTA"):
+                    for ib in ipo_bond_pool:
+                        if ib["matched"]:
+                            continue
+                        if abs(ib["amount"] - amt) <= 5.0:
+                            i_dt = date.fromisoformat(ib["date"])
+                            if abs((i_dt - b_dt).days) <= 5:
+                                ib["matched"] = True
+                                match_found = True
+                                break
+
+                # Fallback 3: MF redemption credit matched to MF SELL order (T+2 to T+5 settlement)
+                if not match_found and cr > 0 and plat == "Mutual Fund / RTA":
+                    tol = max(2.0, amt * 0.0002)
+                    for ms in mf_sell_pool:
+                        if ms["matched"]:
+                            continue
+                        if abs(ms["amount"] - amt) <= tol:
+                            m_dt = date.fromisoformat(ms["date"])
+                            if abs((b_dt - m_dt).days) <= 6:
+                                ms["matched"] = True
+                                match_found = True
+                                break
+
+                if match_found:
+                    matched_transfers += 1
+                else:
+                    unmatched_bank_transfers += 1
+
+                transfer_items.append(
+                    {
+                        "bank_name": bt["bank_name"],
+                        "date": str(bt["transaction_date"]),
+                        "platform": plat or "Unknown",
+                        "direction": "TO_BROKER" if dr > 0 else "FROM_BROKER",
+                        "amount": round(amt, 2),
+                        "narration": bt["narration"],
+                        "status": "MATCHED" if match_found else "UNMATCHED",
+                    }
+                )
+
+        # Post-pass: if an unmatched TO_BROKER debit is later returned by the same platform
+        # as an unmatched FROM_BROKER credit of the exact same amount (e.g. refund/unallotted IPO), mark both SETTLED
+        for out_item in transfer_items:
+            if out_item["status"] != "UNMATCHED" or out_item["direction"] != "TO_BROKER":
+                continue
+            out_dt = date.fromisoformat(out_item["date"])
+            for in_item in transfer_items:
+                if in_item["status"] != "UNMATCHED" or in_item["direction"] != "FROM_BROKER":
+                    continue
+                if in_item["platform"] != out_item["platform"]:
+                    continue
+                if abs(float(in_item["amount"]) - float(out_item["amount"])) < 0.05:
+                    in_dt = date.fromisoformat(in_item["date"])
+                    if 0 <= (in_dt - out_dt).days <= 90:
+                        out_item["status"] = "SETTLED"
+                        in_item["status"] = "SETTLED"
+                        unmatched_bank_transfers = max(0, unmatched_bank_transfers - 2)
+                        break
+
+        # Leg 3: Holdings totals
+        total_invested = sum((float(Decimal(str(h["invested_value"]))) for h in holdings), 0.0)
+        total_current = sum((float(Decimal(str(h["current_value"]))) for h in holdings), 0.0)
+        total_idle_cash = sum(b["latest_balance"] for b in broker_summary.values())
+        total_ledger_net = sum(b["net_cash_in"] for b in broker_summary.values())
+
+        return {
+            "has_bank_statements": len(bank_rows) > 0,
+            "leg1_bank": {
+                "bank_rows_count": len(bank_rows),
+                "transfers_to_brokers": round(bank_to_brokers, 2),
+                "transfers_from_brokers": round(bank_from_brokers, 2),
+                "net_bank_outflow": round(bank_to_brokers - bank_from_brokers, 2),
+                "dividends_received": round(bank_dividends, 2),
+                "matched_transfers": matched_transfers,
+                "unmatched_transfers": unmatched_bank_transfers,
+            },
+            "leg2_broker_ledgers": {
+                "total_deposits": round(sum(b["deposits"] for b in broker_summary.values()), 2),
+                "total_withdrawals": round(sum(b["withdrawals"] for b in broker_summary.values()), 2),
+                "net_cash_deposited": round(total_ledger_net, 2),
+                "total_idle_cash": round(total_idle_cash, 2),
+                "by_platform": list(broker_summary.values()),
+            },
+            "leg3_holdings": {
+                "total_invested": round(total_invested, 2),
+                "total_current_value": round(total_current, 2),
+                "portfolio_plus_cash": round(total_current + total_idle_cash, 2),
+            },
+            "transfer_items": transfer_items,
+        }
+    finally:
+        conn.close()

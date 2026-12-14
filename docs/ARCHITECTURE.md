@@ -1,0 +1,163 @@
+# SmartAuditor Architecture
+
+SmartAuditor is a local-first, multi-user portfolio auditing and reconciliation platform designed to verify broker-reported holdings against independent depository, RTA, and bank records without leaking personal financial data.
+
+---
+
+## 1. High-Level System Architecture
+
+```mermaid
+flowchart TD
+    UI["React + Vite + Tailwind UI (frontend/)"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
+
+    subgraph Ingestion["Pluggable Ingestion Pipeline"]
+        API -->|/api/users/id/upload & /api/ingest/sync| ING["ingest_directory (ingest.py)"]
+        ING --> REG["Parser Registry (parsers/base.py)"]
+        REG --> P1["GrowwParser (groww_xlsx.py)"]
+        REG --> P2["PaytmParser (paytm_parser.py)"]
+        REG --> P3["ZerodhaParser (zerodha_parser.py)"]
+        REG --> P4["CamsParser (cams_parser.py)"]
+        REG --> P5["CdslCasParser (cdsl_cas_parser.py)"]
+        REG --> P6["UsStocksParser (us_stocks_parser.py)"]
+        REG --> P7["BankStatementParser (bank_parser.py)"]
+    end
+
+    subgraph Storage["PostgreSQL (smart_auditor_db)"]
+        DB[("users, source_files, consolidated_holdings,\nconsolidated_transactions, broker_fund_ledger,\nus_stock_lots, bank_transactions")]
+    end
+
+    subgraph Engines["Audit & Analytics Engines"]
+        E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
+        E2["Cashflow & Return Engines (analytics.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR"]
+        E3["Horizon & US Portfolio\n365-Day ST/LT Split | Calendar & Indian FY Breakdown"]
+    end
+
+    ING -->|SHA-256 Idempotent Insert| DB
+    DB --> E1
+    DB --> E2
+    DB --> E3
+    E1 --> API
+    E2 --> API
+    E3 --> API
+```
+
+---
+
+## 2. Database Schema (`backend/schema.sql`)
+
+All tables are scoped by `user_id` for strict multi-profile isolation and linked to `source_files` for `SHA-256` deduplication and clean re-syncing.
+
+```mermaid
+erDiagram
+    users ||--o{ source_files : owns
+    users ||--o{ consolidated_holdings : owns
+    users ||--o{ consolidated_transactions : owns
+    users ||--o{ broker_fund_ledger : owns
+    users ||--o{ us_stock_lots : owns
+    users ||--o{ bank_transactions : owns
+
+    source_files ||--o{ consolidated_holdings : imports
+    source_files ||--o{ consolidated_transactions : imports
+    source_files ||--o{ broker_fund_ledger : imports
+    source_files ||--o{ us_stock_lots : imports
+    source_files ||--o{ bank_transactions : imports
+
+    users {
+        int id PK
+        text name
+        text slug UK
+        text email
+    }
+    source_files {
+        int id PK
+        int user_id FK
+        text filename
+        text statement_type
+        text file_hash
+        int rows_parsed
+        text period_start
+        text period_end
+    }
+    consolidated_holdings {
+        int id PK
+        int user_id FK
+        text source_system
+        text asset_class
+        text instrument_name
+        text isin
+        text folio_no
+        numeric quantity
+        numeric invested_value
+        numeric current_value
+        text market
+        text currency
+    }
+    consolidated_transactions {
+        int id PK
+        int user_id FK
+        text source_system
+        text asset_class
+        text transaction_type
+        numeric quantity
+        numeric gross_amount
+        date execution_date
+    }
+    broker_fund_ledger {
+        int id PK
+        int user_id FK
+        text source_platform
+        date transaction_date
+        numeric debit
+        numeric credit
+        numeric balance
+        text segment_type
+    }
+    us_stock_lots {
+        int id PK
+        int user_id FK
+        text broker
+        text symbol
+        date acquisition_date
+        numeric quantity
+        numeric cost_basis_total
+        numeric market_value
+    }
+    bank_transactions {
+        int id PK
+        int user_id FK
+        text bank_name
+        date transaction_date
+        text category
+        text matched_platform
+        numeric debit
+        numeric credit
+    }
+```
+
+---
+
+## 3. Pluggable Parser & Ingestion Flow
+
+1. **Isolation Contract:** Every parser subclasses `BasePlatformParser` (`backend/app/parsers/base.py`) and registers itself via `register_parser(...)`. Adding a new broker or bank requires zero changes to existing parsers.
+2. **Parser Resolution (`resolve_parser`):**
+   - **Folder Match:** Matches `file_path.parent.name` against each parser's `folder_names` + `supported_extensions`.
+   - **Auto-Detect Fallback:** For files uploaded under `Auto/`, inspects filename signatures and falls back to probing parsers supporting the file extension.
+3. **Idempotent Re-Sync:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped unless `force_reparse=True` is requested (scoped by platform or asset type).
+
+---
+
+## 4. Audit & Reconciliation Pipelines
+
+### A. 3-Way Bank ↔ Broker ↔ Holdings Cashflow Audit
+```mermaid
+flowchart LR
+    B["Leg 1: Bank Statements\n(HDFC, IDFC FIRST, SBI)"] -->|"Pre-pass: Exact Ref / Bank Reversals\n-> SETTLED"| S["SETTLED\n(Excluded from Net Outflow)"]
+    B -->|"Match Deposit/Withdrawal\n(±3 days)"| L["Leg 2: Broker Fund Ledgers\n(Groww, Paytm Money)"]
+    B -->|"Fallback: Direct UPI MF BUY/SELL\n(0.02% stamp-duty tolerance)"| O["Direct Orders\n(MF + IPO/Bond/NFO)"]
+    L --> H["Leg 3: Active Holdings + Idle Cash"]
+    O --> H
+```
+
+### B. CDSL CAS Depository Cross-Verification
+- Compares the latest `CDSL_CAS` snapshot (Demat Equity/ETF/Bond/MF + CAMS/KFintech SoA Mutual Funds) against `Groww`, `Paytm_PDF`, and `Zerodha` holdings.
+- Matches Demat positions by `(DP/Broker, ISIN)` (with scheme-token fallback for Demat MFs without ISINs) and SoA Mutual Funds by `(ISIN, normalized folio)` + scheme-token overlap, deduplicating externally tracked folios across brokers.
