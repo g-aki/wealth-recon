@@ -1,4 +1,4 @@
-# SmartAuditor REST API Reference
+# Wealth Recon REST API Reference
 
 Base URL (local dev): `http://127.0.0.1:8000`  
 Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`

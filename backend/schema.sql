@@ -1,5 +1,5 @@
--- SmartAuditor Multi-User PostgreSQL Schema
--- Target Database: smart_auditor_db (PostgreSQL 16+)
+-- Wealth Recon Multi-User PostgreSQL Schema
+-- Target Database: wealth_recon_db (PostgreSQL 16+)
 
 CREATE TABLE IF NOT EXISTS users (
     id          BIGSERIAL PRIMARY KEY,

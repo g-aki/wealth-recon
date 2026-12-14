@@ -1,10 +1,10 @@
-# SmartAuditor
+# Wealth Recon
 
-**SmartAuditor** is a local-first, multi-broker portfolio consolidation and audit platform. It ingests raw statements from Indian brokers, depositories, US brokers, and Indian bank accounts into PostgreSQL and cross-verifies every unit, cash transfer, and holding across independent sources.
+**Wealth Recon** is a local-first, multi-broker portfolio consolidation and audit platform. It ingests raw statements from Indian brokers, depositories, US brokers, and Indian bank accounts into PostgreSQL and cross-verifies every unit, cash transfer, and holding across independent sources.
 
 ---
 
-## What SmartAuditor Does
+## What Wealth Recon Does
 
 - **Consolidates Multi-Broker Portfolios (India INR + US USD):** Combines holdings and transactions from Groww, Paytm Money, Zerodha, CAMS/KFintech, CDSL CAS, Charles Schwab (including ESPP), and Fidelity (RSU/Stock Plan) without double-counting externally tracked funds.
 - **Audits Holdings Against Independent Sources:**
@@ -40,7 +40,7 @@
 ## Project Structure
 
 ```text
-SmartAuditor/
+wealth-recon/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI REST API endpoints
@@ -74,8 +74,8 @@ SmartAuditor/
 
 ### 2. Database Setup
 ```bash
-createdb smart_auditor_db
-psql -d smart_auditor_db -f backend/schema.sql
+createdb wealth_recon_db
+psql -d wealth_recon_db -f backend/schema.sql
 ```
 
 ### 3. Backend Setup

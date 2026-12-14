@@ -9,13 +9,22 @@ from psycopg2.extras import RealDictCursor
 BASE_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = BACKEND_DIR / "schema.sql"
+ENV_PATH = BACKEND_DIR / ".env"
+
+if ENV_PATH.exists():
+    for _line in ENV_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+        _line = _line.strip()
+        if not _line or _line.startswith("#") or "=" not in _line:
+            continue
+        _k, _v = _line.split("=", 1)
+        os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
 
 # Legacy SQLite path kept only for one-time user/metadata reference if needed
-DB_PATH = BASE_DIR / "data" / "smartauditor_poc.db"
+DB_PATH = BASE_DIR / "data" / "wealth_recon.db"
 
 PG_HOST = os.getenv("PGHOST", "localhost")
 PG_PORT = int(os.getenv("PGPORT", "5432"))
-PG_DATABASE = os.getenv("PGDATABASE", "smart_auditor_db")
+PG_DATABASE = os.getenv("PGDATABASE", "wealth_recon_db")
 PG_USER = os.getenv("PGUSER", os.getenv("USER", "postgres"))
 PG_PASSWORD = os.getenv("PGPASSWORD", "")
 DATABASE_URL = os.getenv("DATABASE_URL")

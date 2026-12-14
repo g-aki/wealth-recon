@@ -1,6 +1,6 @@
-# SmartAuditor Architecture
+# Wealth Recon Architecture
 
-SmartAuditor is a local-first, multi-user portfolio auditing and reconciliation platform designed to verify broker-reported holdings against independent depository, RTA, and bank records without leaking personal financial data.
+Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation platform designed to verify broker-reported holdings against independent depository, RTA, and bank records without leaking personal financial data.
 
 ---
 
@@ -22,7 +22,7 @@ flowchart TD
         REG --> P7["BankStatementParser (bank_parser.py)"]
     end
 
-    subgraph Storage["PostgreSQL (smart_auditor_db)"]
+    subgraph Storage["PostgreSQL (wealth_recon_db)"]
         DB[("users, source_files, consolidated_holdings,\nconsolidated_transactions, broker_fund_ledger,\nus_stock_lots, bank_transactions")]
     end
 

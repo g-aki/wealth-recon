@@ -36,7 +36,7 @@ import {
 export default function App() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [activeUserId, setActiveUserId] = useState<number>(() => {
-    const saved = localStorage.getItem("smartauditor_user_id");
+    const saved = localStorage.getItem("wealth_recon_user_id");
     return saved ? Number(saved) || 1 : 1;
   });
   const [userModalOpen, setUserModalOpen] = useState(false);
@@ -157,7 +157,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("smartauditor_user_id", String(activeUserId));
+    localStorage.setItem("wealth_recon_user_id", String(activeUserId));
     fetchAll(activeUserId);
   }, [activeUserId]);
 
@@ -196,7 +196,7 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-lg font-semibold tracking-tight text-white">SmartAuditor</h1>
+                <h1 className="text-lg font-semibold tracking-tight text-white">Wealth Recon</h1>
                 <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30">
                   Phase 0 POC
                 </span>

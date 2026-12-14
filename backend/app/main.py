@@ -22,7 +22,7 @@ from app.compare import (
 from app.db import get_connection, init_db
 from app.ingest import DATA_DIR, ingest_directory
 
-app = FastAPI(title="SmartAuditor POC API", version="0.2.0")
+app = FastAPI(title="Wealth Recon API", version="0.2.0")
 
 app.add_middleware(
     CORSMiddleware,
