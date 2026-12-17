@@ -4,6 +4,7 @@ import {
   Building2,
   DollarSign,
   FileCheck2,
+  Landmark,
   LayoutDashboard,
   ShieldAlert,
   TrendingUp,
@@ -23,6 +24,7 @@ const NAV_ITEMS: { id: PageId; label: string; icon: typeof LayoutDashboard }[] =
   { id: "zerodha", label: "Zerodha", icon: TrendingUp },
   { id: "us_stocks", label: "US Stocks (USD)", icon: DollarSign },
   { id: "cams", label: "CAMS", icon: FileCheck2 },
+  { id: "epf", label: "EPF", icon: Landmark },
   { id: "audit", label: "Audit", icon: ShieldAlert },
   { id: "transactions", label: "Transactions", icon: ArrowLeftRight },
 ];

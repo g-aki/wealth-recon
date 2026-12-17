@@ -222,6 +222,7 @@ export default function UserPortfolioModal({
                     <option value="Bank Statement">Bank Statement (CSV/XLS/XLSX)</option>
                     <option value="CAMS">CAMS</option>
                     <option value="CDSL_CAS">CDSL CAS (PDF)</option>
+                    <option value="EPF">EPF Passbook (PDF/XLSX/CSV)</option>
                   </select>
                 </div>
               </div>

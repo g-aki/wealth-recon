@@ -4,6 +4,7 @@ import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import AuditPage from "./pages/AuditPage";
 import CamsPage from "./pages/CamsPage";
+import EpfPage from "./pages/EpfPage";
 import GrowwPage from "./pages/GrowwPage";
 import OverviewPage from "./pages/OverviewPage";
 import PaytmPage from "./pages/PaytmPage";
@@ -15,6 +16,7 @@ import {
   CashflowReconciliation,
   CdslCasReconciliation,
   ComparisonData,
+  EpfSummaryData,
   FundLedgerRow,
   GrowwStocksAudit,
   Holding,
@@ -61,6 +63,7 @@ export default function App() {
   const [xirr, setXirr] = useState<XirrAnalysis | null>(null);
   const [cashflowRecon, setCashflowRecon] = useState<CashflowReconciliation | null>(null);
   const [cdslCasRecon, setCdslCasRecon] = useState<CdslCasReconciliation | null>(null);
+  const [epfSummary, setEpfSummary] = useState<EpfSummaryData | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -91,7 +94,7 @@ export default function App() {
     setError(null);
     try {
       const q = `user_id=${uid}`;
-      const [sumRes, holdRes, txRes, cmpRes, ledRes, lnkRes, tlRes, prRes, gsaRes, pmfRes, horRes, usRes, xirrRes, cfRes, casRes] = await Promise.all([
+      const [sumRes, holdRes, txRes, cmpRes, ledRes, lnkRes, tlRes, prRes, gsaRes, pmfRes, horRes, usRes, xirrRes, cfRes, casRes, epfRes] = await Promise.all([
         fetch(`/api/dashboard/summary?${q}`),
         fetch(`/api/holdings?source_system=All&${q}`),
         fetch(`/api/transactions?source_system=All&${q}`),
@@ -107,8 +110,9 @@ export default function App() {
         fetch(`/api/analytics/xirr?${q}`),
         fetch(`/api/audit/cashflow-reconciliation?${q}`),
         fetch(`/api/audit/cdsl-cas?${q}`),
+        fetch(`/api/epf/summary?${q}`),
       ]);
-      if (!sumRes.ok || !holdRes.ok || !txRes.ok || !cmpRes.ok || !ledRes.ok || !lnkRes.ok || !tlRes.ok || !prRes.ok || !gsaRes.ok || !pmfRes.ok || !horRes.ok || !usRes.ok || !xirrRes.ok || !cfRes.ok || !casRes.ok) {
+      if (!sumRes.ok || !holdRes.ok || !txRes.ok || !cmpRes.ok || !ledRes.ok || !lnkRes.ok || !tlRes.ok || !prRes.ok || !gsaRes.ok || !pmfRes.ok || !horRes.ok || !usRes.ok || !xirrRes.ok || !cfRes.ok || !casRes.ok || !epfRes.ok) {
         throw new Error("Failed to load portfolio data from API");
       }
       const sumData = await sumRes.json();
@@ -126,6 +130,7 @@ export default function App() {
       const xirrData = await xirrRes.json();
       const cfData = await cfRes.json();
       const casData = await casRes.json();
+      const epfData = await epfRes.json();
 
       setKpis(sumData.kpis);
       setAllocation(sumData.asset_allocation);
@@ -145,6 +150,7 @@ export default function App() {
       setXirr(xirrData);
       setCashflowRecon(cfData);
       setCdslCasRecon(casData);
+      setEpfSummary(epfData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
@@ -267,6 +273,7 @@ export default function App() {
                       <option value="Bank Statement">Bank Statement</option>
                       <option value="CAMS">CAMS</option>
                       <option value="CDSL_CAS">CDSL CAS (PDF)</option>
+                      <option value="EPF">EPF</option>
                     </select>
                   </div>
                   <div>
@@ -356,6 +363,10 @@ export default function App() {
         )}
 
         {activePage === "cams" && <CamsPage holdings={holdings} transactions={transactions} />}
+
+        {activePage === "epf" && (
+          <EpfPage data={epfSummary} onOpenUpload={() => setUserModalOpen(true)} />
+        )}
 
         {activePage === "zerodha" && (
           <ZerodhaPage holdings={holdings} transactions={transactions} horizon={horizon} />

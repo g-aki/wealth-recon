@@ -666,3 +666,237 @@ def get_cashflow_reconciliation(user_id: int = 1) -> Dict[str, Any]:
         }
     finally:
         conn.close()
+
+
+def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
+    """Consolidated EPF statement across multiple employers, Member IDs, and financial years."""
+    conn = get_connection()
+    try:
+        raw_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM epf_passbook_entries
+                WHERE user_id = ?
+                ORDER BY transaction_date ASC, id ASC
+                """,
+                (user_id,),
+            ).fetchall()
+        ]
+        if not raw_rows:
+            return {
+                "has_epf": False,
+                "summary": {
+                    "net_epf_balance": 0.0,
+                    "total_ee_contrib": 0.0,
+                    "total_er_contrib": 0.0,
+                    "total_interest": 0.0,
+                    "total_eps_pension": 0.0,
+                    "total_withdrawals": 0.0,
+                    "total_transfers_in": 0.0,
+                    "total_transfers_out": 0.0,
+                    "unmatched_transfer_gap": 0.0,
+                    "companies_count": 0,
+                    "entries_count": 0,
+                },
+                "by_company": [],
+                "by_fy": [],
+                "entries": [],
+            }
+
+        # Deduplicate overlapping passbook uploads by natural entry key
+        seen_keys: set[tuple] = set()
+        entries: List[Dict[str, Any]] = []
+        for r in raw_rows:
+            k = (
+                r["member_id"],
+                str(r["transaction_date"]),
+                r["tx_type"],
+                float(Decimal(str(r["ee_deposit"]))),
+                float(Decimal(str(r["er_deposit"]))),
+                float(Decimal(str(r["ee_withdrawal"]))),
+                float(Decimal(str(r["er_withdrawal"]))),
+            )
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            entries.append(
+                {
+                    "id": r["id"],
+                    "uan": r["uan"] or "",
+                    "member_id": r["member_id"],
+                    "company_name": r["company_name"],
+                    "financial_year": r["financial_year"],
+                    "wage_month": r["wage_month"] or "",
+                    "transaction_date": str(r["transaction_date"]),
+                    "particulars": r["particulars"],
+                    "tx_type": r["tx_type"],
+                    "ee_deposit": float(Decimal(str(r["ee_deposit"]))),
+                    "er_deposit": float(Decimal(str(r["er_deposit"]))),
+                    "eps_contribution": float(Decimal(str(r["eps_contribution"]))),
+                    "ee_withdrawal": float(Decimal(str(r["ee_withdrawal"]))),
+                    "er_withdrawal": float(Decimal(str(r["er_withdrawal"]))),
+                }
+            )
+
+        by_company: Dict[str, Dict[str, Any]] = {}
+        by_fy: Dict[str, Dict[str, Any]] = {}
+
+        tot_ee = 0.0
+        tot_er = 0.0
+        tot_int = 0.0
+        tot_eps = 0.0
+        tot_wdl = 0.0
+        tot_tr_in = 0.0
+        tot_tr_out = 0.0
+
+        for e in entries:
+            mid = e["member_id"]
+            fy = e["financial_year"]
+            tt = e["tx_type"]
+            ee_d, er_d = e["ee_deposit"], e["er_deposit"]
+            ee_w, er_w = e["ee_withdrawal"], e["er_withdrawal"]
+            eps = e["eps_contribution"]
+
+            comp = by_company.setdefault(
+                mid,
+                {
+                    "member_id": mid,
+                    "company_name": e["company_name"],
+                    "uan": e["uan"],
+                    "fys_set": set(),
+                    "ee_contrib": 0.0,
+                    "er_contrib": 0.0,
+                    "interest": 0.0,
+                    "transfers_in": 0.0,
+                    "transfers_out": 0.0,
+                    "withdrawals": 0.0,
+                    "eps_pension": 0.0,
+                    "closing_balance": 0.0,
+                },
+            )
+            if not comp["uan"] and e["uan"]:
+                comp["uan"] = e["uan"]
+            comp["fys_set"].add(fy)
+
+            fy_row = by_fy.setdefault(
+                fy,
+                {
+                    "financial_year": fy,
+                    "ee_contrib": 0.0,
+                    "er_contrib": 0.0,
+                    "interest": 0.0,
+                    "transfers_in": 0.0,
+                    "transfers_out": 0.0,
+                    "withdrawals": 0.0,
+                    "eps_pension": 0.0,
+                    "net_change": 0.0,
+                },
+            )
+
+            if tt == "CONTRIBUTION":
+                comp["ee_contrib"] += ee_d
+                comp["er_contrib"] += er_d
+                fy_row["ee_contrib"] += ee_d
+                fy_row["er_contrib"] += er_d
+                tot_ee += ee_d
+                tot_er += er_d
+            elif tt == "INTEREST":
+                amt = ee_d + er_d
+                comp["interest"] += amt
+                fy_row["interest"] += amt
+                tot_int += amt
+            elif tt == "TRANSFER_IN":
+                amt = ee_d + er_d
+                comp["transfers_in"] += amt
+                fy_row["transfers_in"] += amt
+                tot_tr_in += amt
+            elif tt == "TRANSFER_OUT":
+                amt = ee_w + er_w
+                comp["transfers_out"] += amt
+                fy_row["transfers_out"] += amt
+                tot_tr_out += amt
+            elif tt == "WITHDRAWAL":
+                amt = ee_w + er_w
+                comp["withdrawals"] += amt
+                fy_row["withdrawals"] += amt
+                tot_wdl += amt
+
+            comp["eps_pension"] += eps
+            fy_row["eps_pension"] += eps
+            tot_eps += eps
+
+            net_delta = (ee_d + er_d) - (ee_w + er_w)
+            comp["closing_balance"] += net_delta
+            fy_row["net_change"] += net_delta
+
+        companies_list: List[Dict[str, Any]] = []
+        for c in by_company.values():
+            cb = round(c["closing_balance"], 2)
+            if c["transfers_out"] > 0 and cb <= 1.0:
+                status = "TRANSFERRED"
+            elif c["withdrawals"] > 0 and cb <= 1.0:
+                status = "SETTLED"
+            else:
+                status = "ACTIVE"
+            companies_list.append(
+                {
+                    "member_id": c["member_id"],
+                    "company_name": c["company_name"],
+                    "uan": c["uan"],
+                    "fys_covered": sorted(c["fys_set"]),
+                    "ee_contrib": round(c["ee_contrib"], 2),
+                    "er_contrib": round(c["er_contrib"], 2),
+                    "interest": round(c["interest"], 2),
+                    "transfers_in": round(c["transfers_in"], 2),
+                    "transfers_out": round(c["transfers_out"], 2),
+                    "withdrawals": round(c["withdrawals"], 2),
+                    "eps_pension": round(c["eps_pension"], 2),
+                    "closing_balance": cb,
+                    "status": status,
+                }
+            )
+        companies_list.sort(key=lambda x: (x["status"] != "ACTIVE", -x["closing_balance"]))
+
+        fy_list: List[Dict[str, Any]] = []
+        running_bal = 0.0
+        for fy_key in sorted(by_fy.keys()):
+            f = by_fy[fy_key]
+            running_bal += f["net_change"]
+            fy_list.append(
+                {
+                    "financial_year": fy_key,
+                    "ee_contrib": round(f["ee_contrib"], 2),
+                    "er_contrib": round(f["er_contrib"], 2),
+                    "interest": round(f["interest"], 2),
+                    "transfers_in": round(f["transfers_in"], 2),
+                    "transfers_out": round(f["transfers_out"], 2),
+                    "withdrawals": round(f["withdrawals"], 2),
+                    "eps_pension": round(f["eps_pension"], 2),
+                    "net_change": round(f["net_change"], 2),
+                    "closing_balance": round(running_bal, 2),
+                }
+            )
+
+        net_epf_balance = round(sum(c["closing_balance"] for c in companies_list), 2)
+        return {
+            "has_epf": True,
+            "summary": {
+                "net_epf_balance": net_epf_balance,
+                "total_ee_contrib": round(tot_ee, 2),
+                "total_er_contrib": round(tot_er, 2),
+                "total_interest": round(tot_int, 2),
+                "total_eps_pension": round(tot_eps, 2),
+                "total_withdrawals": round(tot_wdl, 2),
+                "total_transfers_in": round(tot_tr_in, 2),
+                "total_transfers_out": round(tot_tr_out, 2),
+                "unmatched_transfer_gap": round(tot_tr_out - tot_tr_in, 2),
+                "companies_count": len(companies_list),
+                "entries_count": len(entries),
+            },
+            "by_company": companies_list,
+            "by_fy": fy_list,
+            "entries": list(reversed(entries)),
+        }
+    finally:
+        conn.close()

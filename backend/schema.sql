@@ -129,6 +129,28 @@ CREATE TABLE IF NOT EXISTS broker_fund_ledger (
     balance           NUMERIC(20, 2) NOT NULL DEFAULT 0.00
 );
 
+CREATE TABLE IF NOT EXISTS epf_passbook_entries (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source_file_id    BIGINT NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
+    uan               TEXT,
+    member_id         TEXT NOT NULL,
+    company_name      TEXT NOT NULL,
+    financial_year    TEXT NOT NULL,
+    wage_month        TEXT,
+    transaction_date  DATE NOT NULL,
+    particulars       TEXT NOT NULL,
+    tx_type           TEXT NOT NULL DEFAULT 'CONTRIBUTION',
+    ee_deposit        NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    er_deposit        NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    eps_contribution  NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    ee_withdrawal     NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    er_withdrawal     NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    ee_balance        NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    er_balance        NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    pension_balance   NUMERIC(20, 2) NOT NULL DEFAULT 0.00
+);
+
 -- Multi-user & query performance indexes
 CREATE INDEX IF NOT EXISTS idx_source_files_user ON source_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_holdings_user_source ON consolidated_holdings(user_id, source_system);
@@ -139,6 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_tx_user_date ON consolidated_transactions(user_id
 CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON broker_fund_ledger(user_id, transaction_date);
 CREATE INDEX IF NOT EXISTS idx_us_lots_user_symbol ON us_stock_lots(user_id, symbol);
 CREATE INDEX IF NOT EXISTS idx_bank_tx_user_date ON bank_transactions(user_id, transaction_date);
+CREATE INDEX IF NOT EXISTS idx_epf_user_member_date ON epf_passbook_entries(user_id, member_id, transaction_date);
 
 -- Ensure columns exist on already-created databases
 ALTER TABLE consolidated_holdings ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT 'IN';

@@ -1,0 +1,411 @@
+import { useMemo, useState } from "react";
+import { AlertTriangle, Building2, Landmark, Search, Upload } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import ExportCsvButton from "../components/ExportCsvButton";
+import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { EpfSummaryData, fmtINR } from "../types";
+import { downloadCsv } from "../utils/csvExport";
+
+interface EpfPageProps {
+  data: EpfSummaryData | null;
+  onOpenUpload: () => void;
+}
+
+export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
+  const [search, setSearch] = useState("");
+  const [companyFilter, setCompanyFilter] = useState<string[]>([]);
+  const [fyFilter, setFyFilter] = useState<string[]>([]);
+  const [typeFilter, setTypeFilter] = useState<string[]>([]);
+
+  const companyOptions = useMemo(() => {
+    const vals = Array.from(new Set((data?.entries ?? []).map((e) => e.company_name))).sort();
+    return vals.map((v) => ({ value: v, label: v }));
+  }, [data]);
+
+  const fyOptions = useMemo(() => {
+    const vals = Array.from(new Set((data?.entries ?? []).map((e) => e.financial_year))).sort();
+    return vals.map((v) => ({ value: v, label: v }));
+  }, [data]);
+
+  const filteredEntries = useMemo(() => {
+    const items = data?.entries ?? [];
+    const q = search.trim().toLowerCase();
+    return items.filter((e) => {
+      if (companyFilter.length > 0 && !companyFilter.includes(e.company_name)) return false;
+      if (fyFilter.length > 0 && !fyFilter.includes(e.financial_year)) return false;
+      if (typeFilter.length > 0 && !typeFilter.includes(e.tx_type)) return false;
+      if (
+        q &&
+        !`${e.company_name} ${e.member_id} ${e.financial_year} ${e.particulars} ${e.wage_month} ${e.tx_type}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, companyFilter, fyFilter, typeFilter, search]);
+
+  if (!data || !data.has_epf) {
+    return (
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+          <Landmark className="h-6 w-6" />
+        </div>
+        <h2 className="mt-4 text-lg font-semibold text-white">No EPF Passbooks Uploaded Yet</h2>
+        <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
+          Upload EPFO Passbook PDFs or Excel/CSV statements across multiple financial years and employers to
+          generate a consolidated EPF statement tracking contributions, interest, transfers, and withdrawals.
+        </p>
+        <button
+          onClick={onOpenUpload}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500"
+        >
+          <Upload className="h-4 w-4" />
+          Upload EPF Statements
+        </button>
+      </div>
+    );
+  }
+
+  const s = data.summary;
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="text-xs uppercase tracking-wider text-slate-400">Net EPF Balance (EE + ER)</div>
+          <div className="mt-2 text-2xl font-bold text-emerald-400">{fmtINR(s.net_epf_balance)}</div>
+          <div className="mt-1 text-xs text-slate-400">
+            Across {s.companies_count} employer(s) • {s.entries_count} entries
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="text-xs uppercase tracking-wider text-slate-400">Total Contributions</div>
+          <div className="mt-2 text-2xl font-bold text-white">
+            {fmtINR(s.total_ee_contrib + s.total_er_contrib)}
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            EE: {fmtINR(s.total_ee_contrib)} • ER: {fmtINR(s.total_er_contrib)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="text-xs uppercase tracking-wider text-slate-400">Total Interest Earned</div>
+          <div className="mt-2 text-2xl font-bold text-sky-400">{fmtINR(s.total_interest)}</div>
+          <div className="mt-1 text-xs text-slate-400">EPS Pension: {fmtINR(s.total_eps_pension)}</div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="text-xs uppercase tracking-wider text-slate-400">Transfers &amp; Withdrawals</div>
+          <div className="mt-2 text-2xl font-bold text-amber-300">{fmtINR(s.total_withdrawals)}</div>
+          <div className="mt-1 text-xs text-slate-400">
+            Trf In: {fmtINR(s.total_transfers_in)} • Trf Out: {fmtINR(s.total_transfers_out)}
+          </div>
+        </div>
+      </div>
+
+      {Math.abs(s.unmatched_transfer_gap) > 1 && (
+        <div className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>
+            Unpaired EPF transfer gap of <strong>{fmtINR(Math.abs(s.unmatched_transfer_gap))}</strong> detected
+            (Transfer Out: {fmtINR(s.total_transfers_out)} vs Transfer In: {fmtINR(s.total_transfers_in)}). Upload
+            the receiving/sending employer&apos;s passbook for the transfer year to reconcile completely.
+          </span>
+        </div>
+      )}
+
+      {/* Company / Member ID Breakdown */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-sky-400" />
+            <h2 className="text-sm font-semibold text-white">
+              Employer / Member ID Breakdown ({data.by_company.length})
+            </h2>
+          </div>
+          <ExportCsvButton
+            count={data.by_company.length}
+            onClick={() =>
+              downloadCsv("epf_employer_summary", data.by_company, [
+                { header: "Status", value: (c) => c.status },
+                { header: "Company", value: (c) => c.company_name },
+                { header: "Member ID", value: (c) => c.member_id },
+                { header: "UAN", value: (c) => c.uan },
+                { header: "FYs Covered", value: (c) => c.fys_covered.join(", ") },
+                { header: "EE Contrib", value: (c) => c.ee_contrib },
+                { header: "ER Contrib", value: (c) => c.er_contrib },
+                { header: "Interest", value: (c) => c.interest },
+                { header: "Transfer In", value: (c) => c.transfers_in },
+                { header: "Transfer Out", value: (c) => c.transfers_out },
+                { header: "Withdrawals", value: (c) => c.withdrawals },
+                { header: "EPS Pension", value: (c) => c.eps_pension },
+                { header: "Closing Balance", value: (c) => c.closing_balance },
+              ])
+            }
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="pb-2.5 font-medium">Status</th>
+                <th className="pb-2.5 font-medium">Company / Member ID</th>
+                <th className="pb-2.5 font-medium">FYs</th>
+                <th className="pb-2.5 text-right font-medium">EE Contrib</th>
+                <th className="pb-2.5 text-right font-medium">ER Contrib</th>
+                <th className="pb-2.5 text-right font-medium">Interest</th>
+                <th className="pb-2.5 text-right font-medium">Trf In / Out</th>
+                <th className="pb-2.5 text-right font-medium">Withdrawals</th>
+                <th className="pb-2.5 text-right font-medium">Closing Bal</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {data.by_company.map((c) => (
+                <tr key={c.member_id} className="hover:bg-slate-800/30">
+                  <td className="py-2.5 pr-3">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                        c.status === "ACTIVE"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : c.status === "TRANSFERRED"
+                          ? "bg-sky-500/15 text-sky-300"
+                          : "bg-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-4">
+                    <div className="font-medium text-white">{c.company_name}</div>
+                    <div className="text-xs text-slate-400">
+                      {c.member_id}
+                      {c.uan ? ` • UAN: ${c.uan}` : ""}
+                    </div>
+                  </td>
+                  <td className="py-2.5 pr-3 text-xs text-slate-300">{c.fys_covered.join(", ")}</td>
+                  <td className="py-2.5 text-right text-slate-200">{fmtINR(c.ee_contrib)}</td>
+                  <td className="py-2.5 text-right text-slate-200">{fmtINR(c.er_contrib)}</td>
+                  <td className="py-2.5 text-right text-sky-300">{fmtINR(c.interest)}</td>
+                  <td className="py-2.5 text-right text-xs text-slate-300">
+                    +{fmtINR(c.transfers_in)} / -{fmtINR(c.transfers_out)}
+                  </td>
+                  <td className="py-2.5 text-right text-amber-300">{fmtINR(c.withdrawals)}</td>
+                  <td className="py-2.5 text-right font-semibold text-white">{fmtINR(c.closing_balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Year-Wise Consolidated Statement + Chart */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-white">
+            Year-Wise Consolidated EPF Statement ({data.by_fy.length} FYs)
+          </h2>
+          <ExportCsvButton
+            count={data.by_fy.length}
+            onClick={() =>
+              downloadCsv("epf_consolidated_by_fy", data.by_fy, [
+                { header: "Financial Year", value: (f) => f.financial_year },
+                { header: "EE Contrib", value: (f) => f.ee_contrib },
+                { header: "ER Contrib", value: (f) => f.er_contrib },
+                { header: "Interest", value: (f) => f.interest },
+                { header: "Transfer In", value: (f) => f.transfers_in },
+                { header: "Transfer Out", value: (f) => f.transfers_out },
+                { header: "Withdrawals", value: (f) => f.withdrawals },
+                { header: "EPS Pension", value: (f) => f.eps_pension },
+                { header: "Net Change", value: (f) => f.net_change },
+                { header: "Closing Balance", value: (f) => f.closing_balance },
+              ])
+            }
+          />
+        </div>
+
+        <div className="h-64 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data.by_fy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis dataKey="financial_year" stroke="#94a3b8" fontSize={12} />
+              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `₹${(v / 100000).toFixed(1)}L`} />
+              <Tooltip
+                contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
+                formatter={(val: number) => fmtINR(val)}
+              />
+              <Legend />
+              <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
+              <Bar dataKey="er_contrib" name="ER Contrib" stackId="a" fill="#38bdf8" />
+              <Bar dataKey="interest" name="Interest" stackId="a" fill="#a855f7" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="pb-2.5 font-medium">Financial Year</th>
+                <th className="pb-2.5 text-right font-medium">EE Contrib</th>
+                <th className="pb-2.5 text-right font-medium">ER Contrib</th>
+                <th className="pb-2.5 text-right font-medium">Interest</th>
+                <th className="pb-2.5 text-right font-medium">Withdrawals</th>
+                <th className="pb-2.5 text-right font-medium">EPS Pension</th>
+                <th className="pb-2.5 text-right font-medium">Net Change</th>
+                <th className="pb-2.5 text-right font-medium">Closing Balance</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {data.by_fy.map((f) => (
+                <tr key={f.financial_year} className="hover:bg-slate-800/30">
+                  <td className="py-2.5 font-medium text-white">{f.financial_year}</td>
+                  <td className="py-2.5 text-right text-slate-200">{fmtINR(f.ee_contrib)}</td>
+                  <td className="py-2.5 text-right text-slate-200">{fmtINR(f.er_contrib)}</td>
+                  <td className="py-2.5 text-right text-sky-300">{fmtINR(f.interest)}</td>
+                  <td className="py-2.5 text-right text-amber-300">{fmtINR(f.withdrawals)}</td>
+                  <td className="py-2.5 text-right text-slate-400">{fmtINR(f.eps_pension)}</td>
+                  <td
+                    className={`py-2.5 text-right font-medium ${
+                      f.net_change >= 0 ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {fmtINR(f.net_change)}
+                  </td>
+                  <td className="py-2.5 text-right font-semibold text-white">{fmtINR(f.closing_balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Passbook Ledger */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
+          <h2 className="text-sm font-semibold text-white">
+            EPF Passbook Ledger ({filteredEntries.length} / {data.entries.length})
+          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search company, particulars..."
+                className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <MultiSelectDropdown
+              label="Company"
+              options={companyOptions}
+              selected={companyFilter}
+              onChange={setCompanyFilter}
+            />
+            <MultiSelectDropdown
+              label="FY"
+              options={fyOptions}
+              selected={fyFilter}
+              onChange={setFyFilter}
+            />
+            <MultiSelectDropdown
+              label="Type"
+              options={[
+                { value: "CONTRIBUTION", label: "Contribution" },
+                { value: "INTEREST", label: "Interest" },
+                { value: "TRANSFER_IN", label: "Transfer In" },
+                { value: "TRANSFER_OUT", label: "Transfer Out" },
+                { value: "WITHDRAWAL", label: "Withdrawal" },
+              ]}
+              selected={typeFilter}
+              onChange={setTypeFilter}
+            />
+            <ExportCsvButton
+              count={filteredEntries.length}
+              onClick={() =>
+                downloadCsv("epf_passbook_ledger", filteredEntries, [
+                  { header: "Date", value: (e) => e.transaction_date },
+                  { header: "FY", value: (e) => e.financial_year },
+                  { header: "Wage Month", value: (e) => e.wage_month },
+                  { header: "Company", value: (e) => e.company_name },
+                  { header: "Member ID", value: (e) => e.member_id },
+                  { header: "Type", value: (e) => e.tx_type },
+                  { header: "Particulars", value: (e) => e.particulars },
+                  { header: "EE Deposit", value: (e) => e.ee_deposit },
+                  { header: "ER Deposit", value: (e) => e.er_deposit },
+                  { header: "EPS Pension", value: (e) => e.eps_contribution },
+                  { header: "EE Withdrawal", value: (e) => e.ee_withdrawal },
+                  { header: "ER Withdrawal", value: (e) => e.er_withdrawal },
+                ])
+              }
+            />
+          </div>
+        </div>
+        <div className="overflow-x-auto p-5">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="pb-2.5 font-medium">Type</th>
+                <th className="pb-2.5 font-medium">Date</th>
+                <th className="pb-2.5 font-medium">FY / Month</th>
+                <th className="pb-2.5 font-medium">Company</th>
+                <th className="pb-2.5 font-medium">Particulars</th>
+                <th className="pb-2.5 text-right font-medium">EE</th>
+                <th className="pb-2.5 text-right font-medium">ER</th>
+                <th className="pb-2.5 text-right font-medium">EPS</th>
+                <th className="pb-2.5 text-right font-medium">Withdrawal</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {filteredEntries.map((e) => (
+                <tr key={e.id} className="hover:bg-slate-800/30">
+                  <td className="py-2 pr-3">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                        e.tx_type === "CONTRIBUTION"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : e.tx_type === "INTEREST"
+                          ? "bg-sky-500/15 text-sky-300"
+                          : e.tx_type === "TRANSFER_IN"
+                          ? "bg-indigo-500/15 text-indigo-300"
+                          : "bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {e.tx_type}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 text-slate-300">{e.transaction_date}</td>
+                  <td className="py-2 pr-3 text-xs text-slate-400">
+                    <div>{e.financial_year}</div>
+                    {e.wage_month && <div>{e.wage_month}</div>}
+                  </td>
+                  <td className="py-2 pr-3 text-xs text-slate-300">{e.company_name}</td>
+                  <td className="py-2 pr-3 text-xs text-slate-300 max-w-xs truncate">{e.particulars}</td>
+                  <td className="py-2 text-right text-slate-200">{fmtINR(e.ee_deposit)}</td>
+                  <td className="py-2 text-right text-slate-200">{fmtINR(e.er_deposit)}</td>
+                  <td className="py-2 text-right text-slate-400">{fmtINR(e.eps_contribution)}</td>
+                  <td className="py-2 text-right text-amber-300">
+                    {fmtINR(e.ee_withdrawal + e.er_withdrawal)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

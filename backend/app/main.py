@@ -8,7 +8,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app.analytics import get_cashflow_reconciliation, get_xirr_analysis
+from app.analytics import get_cashflow_reconciliation, get_epf_summary, get_xirr_analysis
 from app.compare import (
     compare_mf_sources,
     get_cdsl_cas_reconciliation,
@@ -182,6 +182,7 @@ async def upload_user_statements(
                             + len(ep.fund_ledger)
                             + len(ep.us_lots)
                             + len(ep.bank_transactions)
+                            + len(ep.epf_entries)
                         )
                     except Exception:
                         expected_count = 0
@@ -688,6 +689,11 @@ def us_portfolio(user_id: int = Query(default=1)):
         }
     finally:
         conn.close()
+
+
+@app.get("/api/epf/summary")
+def epf_summary(user_id: int = Query(default=1)):
+    return get_epf_summary(user_id=user_id)
 
 
 @app.get("/api/fund-ledger")

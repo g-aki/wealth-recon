@@ -43,6 +43,7 @@ STATEMENT_META: Dict[str, Tuple[str, str]] = {
     "us_espp_purchases": ("US Stocks", "Stocks"),
     "us_rsu_lots": ("US Stocks", "Stocks"),
     "bank_statement": ("Bank", "Bank Ledger"),
+    "epf_passbook": ("EPF", "EPF"),
 }
 
 
@@ -367,6 +368,38 @@ def ingest_directory(
                     ),
                 )
 
+            for epf in parsed.epf_entries:
+                conn.execute(
+                    """
+                    INSERT INTO epf_passbook_entries (
+                        user_id, source_file_id, uan, member_id, company_name, financial_year,
+                        wage_month, transaction_date, particulars, tx_type,
+                        ee_deposit, er_deposit, eps_contribution, ee_withdrawal, er_withdrawal,
+                        ee_balance, er_balance, pension_balance
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        source_file_id,
+                        epf["uan"],
+                        epf["member_id"],
+                        epf["company_name"],
+                        epf["financial_year"],
+                        epf["wage_month"],
+                        epf["transaction_date"],
+                        epf["particulars"],
+                        epf["tx_type"],
+                        epf["ee_deposit"],
+                        epf["er_deposit"],
+                        epf["eps_contribution"],
+                        epf["ee_withdrawal"],
+                        epf["er_withdrawal"],
+                        epf["ee_balance"],
+                        epf["er_balance"],
+                        epf["pension_balance"],
+                    ),
+                )
+
             conn.commit()
             results.append(
                 {
@@ -378,6 +411,7 @@ def ingest_directory(
                     "fund_ledger_count": len(dedup_ledger),
                     "us_lots_count": len(parsed.us_lots),
                     "bank_tx_count": len(parsed.bank_transactions),
+                    "epf_count": len(parsed.epf_entries),
                 }
             )
         reconcile_paytm_demat_cost_basis(conn, user_id=user_id)

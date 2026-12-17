@@ -14,6 +14,7 @@ class ParsedStatement:
     fund_ledger: List[Dict[str, Any]] = field(default_factory=list)
     us_lots: List[Dict[str, Any]] = field(default_factory=list)
     bank_transactions: List[Dict[str, Any]] = field(default_factory=list)
+    epf_entries: List[Dict[str, Any]] = field(default_factory=list)
     period_start: Optional[str] = None
     period_end: Optional[str] = None
 
@@ -64,6 +65,8 @@ def _auto_detect_platform(file_path: Path) -> Optional[str]:
         return "US Stocks"
     if any(k in name for k in ("hdfc", "idfc", "sbi_", "sbi-", "icici", "axis", "kotak", "bank")):
         return "Bank"
+    if any(k in name for k in ("epf", "epfo", "passbook", "uan")):
+        return "EPF"
     return None
 
 
@@ -74,6 +77,7 @@ def _has_records(parsed: ParsedStatement) -> bool:
         or parsed.fund_ledger
         or parsed.us_lots
         or parsed.bank_transactions
+        or parsed.epf_entries
     )
 
 

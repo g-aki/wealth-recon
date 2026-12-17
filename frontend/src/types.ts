@@ -332,7 +332,7 @@ export interface HoldingHorizonAnalysis {
   items: HorizonItem[];
 }
 
-export type PageId = "all" | "groww" | "paytm" | "zerodha" | "us_stocks" | "cams" | "audit" | "transactions";
+export type PageId = "all" | "groww" | "paytm" | "zerodha" | "us_stocks" | "cams" | "epf" | "audit" | "transactions";
 
 export interface UsPosition {
   symbol: string;
@@ -578,6 +578,72 @@ export interface CdslCasReconciliation {
     }[];
   };
   items: CdslCasReconItem[];
+}
+
+export interface EpfCompanySummary {
+  member_id: string;
+  company_name: string;
+  uan: string;
+  fys_covered: string[];
+  ee_contrib: number;
+  er_contrib: number;
+  interest: number;
+  transfers_in: number;
+  transfers_out: number;
+  withdrawals: number;
+  eps_pension: number;
+  closing_balance: number;
+  status: string;
+}
+
+export interface EpfFyRow {
+  financial_year: string;
+  ee_contrib: number;
+  er_contrib: number;
+  interest: number;
+  transfers_in: number;
+  transfers_out: number;
+  withdrawals: number;
+  eps_pension: number;
+  net_change: number;
+  closing_balance: number;
+}
+
+export interface EpfEntry {
+  id: number;
+  uan: string;
+  member_id: string;
+  company_name: string;
+  financial_year: string;
+  wage_month: string;
+  transaction_date: string;
+  particulars: string;
+  tx_type: string;
+  ee_deposit: number;
+  er_deposit: number;
+  eps_contribution: number;
+  ee_withdrawal: number;
+  er_withdrawal: number;
+}
+
+export interface EpfSummaryData {
+  has_epf: boolean;
+  summary: {
+    net_epf_balance: number;
+    total_ee_contrib: number;
+    total_er_contrib: number;
+    total_interest: number;
+    total_eps_pension: number;
+    total_withdrawals: number;
+    total_transfers_in: number;
+    total_transfers_out: number;
+    unmatched_transfer_gap: number;
+    companies_count: number;
+    entries_count: number;
+  };
+  by_company: EpfCompanySummary[];
+  by_fy: EpfFyRow[];
+  entries: EpfEntry[];
 }
 
 export const fmtNum = (val: number | string | null | undefined, digits = 2) => {
