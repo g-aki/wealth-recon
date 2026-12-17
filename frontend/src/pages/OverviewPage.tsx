@@ -19,6 +19,7 @@ import AssetAllocationSection, { computePlatformAllocation } from "../components
 import ExportCsvButton from "../components/ExportCsvButton";
 import HoldingHorizonCard from "../components/HoldingHorizonCard";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { TablePagination, usePagination } from "../components/TablePagination";
 import { downloadCsv } from "../utils/csvExport";
 import {
   AssetAllocation,
@@ -65,6 +66,7 @@ export default function OverviewPage({
   loading,
 }: OverviewPageProps) {
   const [allocationView, setAllocationView] = useState<"asset" | "platform">("asset");
+  const [usdInrRate, setUsdInrRate] = useState<number>(85);
   const [holdingsExpanded, setHoldingsExpanded] = useState(false);
   const [assetFilter, setAssetFilter] = useState<string[]>(["Equity", "ETF", "Bond", "Mutual Fund"]);
   const [platformFilter, setPlatformFilter] = useState<string[]>(["Groww", "Paytm", "Zerodha"]);
@@ -97,26 +99,119 @@ export default function OverviewPage({
     });
   }, [holdings, assetFilter, platformFilter, search]);
 
+  const holdingsPager = usePagination(consolidatedHoldings, 25);
+
   const cashTotal = (kpis?.groww_cash_balance ?? 0) + (kpis?.paytm_cash_balance ?? 0);
   const indiaMarketVal = (kpis?.current_value ?? 0) + cashTotal;
   const epfBal = epfSummary?.has_epf ? epfSummary.summary.net_epf_balance : 0;
   const totalIndiaWealth = indiaMarketVal + epfBal;
   const usSummary = usPortfolio?.summary;
+  const usValInr = (usSummary?.current_value_usd ?? 0) * usdInrRate;
+  const totalGlobalWealth = totalIndiaWealth + usValInr;
+
+  const totalAssetAllocation = useMemo<AssetAllocation[]>(() => {
+    const base = allocation.map((a) => ({ ...a }));
+    if (epfSummary?.has_epf && epfBal > 0) {
+      const epfInv = epfSummary.summary.total_ee_contrib + epfSummary.summary.total_er_contrib;
+      const epfPnl = epfSummary.summary.total_interest;
+      base.push({
+        asset_class: "EPF & Retirement",
+        holdings_count: epfSummary.summary.companies_count,
+        invested_value: epfInv,
+        current_value: epfBal,
+        unrealized_pnl: epfPnl,
+        pnl_pct: epfInv > 0 ? Number(((epfPnl / epfInv) * 100).toFixed(2)) : 0,
+        allocation_pct: 0,
+      });
+    }
+    if (usSummary && usSummary.current_value_usd > 0) {
+      const usInvInr = usSummary.total_invested_usd * usdInrRate;
+      const usPnlInr = usSummary.unrealized_pnl_usd * usdInrRate;
+      base.push({
+        asset_class: "US Equities & ESPP",
+        holdings_count: usSummary.positions_count,
+        invested_value: usInvInr,
+        current_value: usValInr,
+        unrealized_pnl: usPnlInr,
+        pnl_pct: usSummary.pnl_pct,
+        allocation_pct: 0,
+      });
+    }
+    const grandTotal = base.reduce((acc, r) => acc + r.current_value, 0);
+    return base
+      .map((r) => ({
+        ...r,
+        allocation_pct: grandTotal > 0 ? Number(((r.current_value / grandTotal) * 100).toFixed(2)) : 0,
+      }))
+      .sort((a, b) => b.current_value - a.current_value);
+  }, [allocation, epfSummary, epfBal, usSummary, usValInr, usdInrRate]);
+
+  const totalPlatformAllocation = useMemo<AssetAllocation[]>(() => {
+    const base = platformAllocation.map((a) => ({ ...a }));
+    if (epfSummary?.has_epf && epfBal > 0) {
+      const epfInv = epfSummary.summary.total_ee_contrib + epfSummary.summary.total_er_contrib;
+      const epfPnl = epfSummary.summary.total_interest;
+      base.push({
+        asset_class: "EPF (EPFO)",
+        holdings_count: epfSummary.summary.companies_count,
+        invested_value: epfInv,
+        current_value: epfBal,
+        unrealized_pnl: epfPnl,
+        pnl_pct: epfInv > 0 ? Number(((epfPnl / epfInv) * 100).toFixed(2)) : 0,
+        allocation_pct: 0,
+      });
+    }
+    if (usSummary && usSummary.current_value_usd > 0) {
+      const usInvInr = usSummary.total_invested_usd * usdInrRate;
+      const usPnlInr = usSummary.unrealized_pnl_usd * usdInrRate;
+      base.push({
+        asset_class: "US Brokers (Schwab/Fidelity)",
+        holdings_count: usSummary.positions_count,
+        invested_value: usInvInr,
+        current_value: usValInr,
+        unrealized_pnl: usPnlInr,
+        pnl_pct: usSummary.pnl_pct,
+        allocation_pct: 0,
+      });
+    }
+    const grandTotal = base.reduce((acc, r) => acc + r.current_value, 0);
+    return base
+      .map((r) => ({
+        ...r,
+        allocation_pct: grandTotal > 0 ? Number(((r.current_value / grandTotal) * 100).toFixed(2)) : 0,
+      }))
+      .sort((a, b) => b.current_value - a.current_value);
+  }, [platformAllocation, epfSummary, epfBal, usSummary, usValInr, usdInrRate]);
 
   return (
     <div className="space-y-6">
       {/* Global Wealth Pillars (India Market + EPF + US Equities) */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-white">Total Wealth Pillars (India INR + US USD)</h2>
             <p className="text-xs text-slate-400">
               Consolidated view across Indian Brokers, Retirement (EPF), and US Equities — click any pillar to drill down
             </p>
           </div>
-          <div className="text-right">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Total India INR Wealth</div>
-            <div className="text-xl font-bold text-emerald-400">{loading ? "—" : fmtINR(totalIndiaWealth)}</div>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-400">
+              <span>USD/INR:</span>
+              <input
+                type="number"
+                step="0.5"
+                min="1"
+                value={usdInrRate}
+                onChange={(e) => setUsdInrRate(Math.max(1, Number(e.target.value) || 85))}
+                className="w-14 bg-transparent font-medium text-white focus:outline-none"
+              />
+            </label>
+            <div className="text-right">
+              <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
+                Total Net Worth (INR Eq.)
+              </div>
+              <div className="text-2xl font-bold text-emerald-400">{loading ? "—" : fmtINR(totalGlobalWealth)}</div>
+            </div>
           </div>
         </div>
 
@@ -126,11 +221,11 @@ export default function OverviewPage({
             onClick={() => onNavigate?.("brokers")}
             className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-sky-500/50 hover:bg-slate-950"
           >
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
               <span>Indian Brokers (INR)</span>
               <Building2 className="h-4 w-4 text-sky-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-white">{loading ? "—" : fmtINR(indiaMarketVal)}</div>
+            <div className="mt-1.5 text-2xl font-bold text-white">{loading ? "—" : fmtINR(indiaMarketVal)}</div>
             <div className="mt-1 text-xs text-slate-400">
               Invested: {fmtINR(kpis?.total_invested)} • Cash: {fmtINR(cashTotal)}
             </div>
@@ -141,11 +236,11 @@ export default function OverviewPage({
             onClick={() => onNavigate?.("epf")}
             className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-emerald-500/50 hover:bg-slate-950"
           >
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
               <span>EPF &amp; Retirement (INR)</span>
               <Landmark className="h-4 w-4 text-emerald-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-emerald-300">
+            <div className="mt-1.5 text-2xl font-bold text-emerald-400">
               {epfSummary?.has_epf ? fmtINR(epfBal) : "—"}
             </div>
             <div className="mt-1 text-xs text-slate-400">
@@ -158,18 +253,18 @@ export default function OverviewPage({
           <button
             type="button"
             onClick={() => onNavigate?.("us_stocks")}
-            className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-indigo-500/50 hover:bg-slate-950"
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-sky-500/50 hover:bg-slate-950"
           >
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
               <span>US Equities &amp; ESPP (USD)</span>
-              <DollarSign className="h-4 w-4 text-indigo-400" />
+              <DollarSign className="h-4 w-4 text-sky-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-indigo-300">
+            <div className="mt-1.5 text-2xl font-bold text-sky-400">
               {usSummary && usSummary.lots_count > 0 ? fmtUSD(usSummary.current_value_usd) : "—"}
             </div>
             <div className="mt-1 text-xs text-slate-400">
               {usSummary && usSummary.lots_count > 0
-                ? `${usSummary.positions_count} symbols • ${usSummary.lots_count} lots • P&L: ${fmtUSD(usSummary.unrealized_pnl_usd)}`
+                ? `≈ ${fmtINR(usValInr)} • ${usSummary.positions_count} symbols • ${usSummary.lots_count} lots`
                 : "Upload Schwab / Fidelity CSVs"}
             </div>
           </button>
@@ -324,12 +419,16 @@ export default function OverviewPage({
           </div>
         </div>
         {allocationView === "asset" ? (
-          <AssetAllocationSection allocation={allocation} />
+          <AssetAllocationSection
+            allocation={totalAssetAllocation}
+            chartTitle="Total Wealth Asset Allocation (INR Eq.)"
+            title="Consolidated Asset Class Breakdown (India + US + EPF)"
+          />
         ) : (
           <AssetAllocationSection
-            allocation={platformAllocation}
-            chartTitle="Platform Allocation"
-            title="Consolidated Platform Breakdown"
+            allocation={totalPlatformAllocation}
+            chartTitle="Total Platform Allocation (INR Eq.)"
+            title="Consolidated Platform Breakdown (India + US + EPF)"
             dimensionLabel="Platform"
           />
         )}
@@ -437,7 +536,7 @@ export default function OverviewPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {consolidatedHoldings.map((h) => {
+              {holdingsPager.pageItems.map((h) => {
                 const pnl = Number(h.unrealized_pnl);
                 return (
                   <tr key={h.id} className="hover:bg-slate-800/30">
@@ -506,6 +605,16 @@ export default function OverviewPage({
               </tr>
             </tfoot>
           </table>
+          <TablePagination
+            page={holdingsPager.page}
+            pageSize={holdingsPager.pageSize}
+            totalPages={holdingsPager.totalPages}
+            totalItems={holdingsPager.totalItems}
+            startIdx={holdingsPager.startIdx}
+            endIdx={holdingsPager.endIdx}
+            onPageChange={holdingsPager.setPage}
+            onPageSizeChange={holdingsPager.setPageSize}
+          />
         </div>
         )}
       </section>

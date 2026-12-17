@@ -4,6 +4,7 @@ import AssetAllocationSection, { computeAllocation } from "../components/AssetAl
 import ExportCsvButton from "../components/ExportCsvButton";
 import HoldingHorizonCard from "../components/HoldingHorizonCard";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { Holding, HoldingHorizonAnalysis, Transaction, fmtINR, fmtNum } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
@@ -15,6 +16,7 @@ interface ZerodhaPageProps {
 
 export default function ZerodhaPage({ holdings, transactions, horizon }: ZerodhaPageProps) {
   const [subTab, setSubTab] = useState<"holdings" | "orders">("holdings");
+  const [tableExpanded, setTableExpanded] = useState(true);
   const [assetFilter, setAssetFilter] = useState<string[]>(["Equity", "ETF", "Bond"]);
   const [txTypeFilter, setTxTypeFilter] = useState<string[]>(["BUY", "SELL"]);
   const [search, setSearch] = useState("");
@@ -50,6 +52,8 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
 
   const allZHoldings = useMemo(() => holdings.filter((h) => h.source_system === "Zerodha"), [holdings]);
   const zAllocation = useMemo(() => computeAllocation(allZHoldings), [allZHoldings]);
+  const holdingsPager = usePagination(zHoldings, 25);
+  const ordersPager = usePagination(zOrders, 25);
 
   const totalInv = allZHoldings.reduce((a, h) => a + Number(h.invested_value), 0);
   const totalCur = allZHoldings.reduce((a, h) => a + Number(h.current_value), 0);
@@ -65,7 +69,7 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="text-xs uppercase text-slate-400">Zerodha Current Value</div>
-          <div className="mt-2 text-2xl font-bold text-amber-400">{fmtINR(totalCur)}</div>
+          <div className="mt-2 text-2xl font-bold text-sky-400">{fmtINR(totalCur)}</div>
           <div className="mt-1 text-xs text-slate-400">
             {allZHoldings[0]?.as_of_date ? `As of ${allZHoldings[0].as_of_date}` : "Latest statement"}
           </div>
@@ -105,20 +109,20 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setSubTab("holdings")}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                 subTab === "holdings"
-                  ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-sky-600 text-white shadow-sm"
+                  : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
               }`}
             >
               Holdings ({zHoldings.length})
             </button>
             <button
               onClick={() => setSubTab("orders")}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                 subTab === "orders"
-                  ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-sky-600 text-white shadow-sm"
+                  : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
               }`}
             >
               Tradebook ({zOrders.length})
@@ -185,9 +189,11 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
                     ])
               }
             />
+            <CollapseToggleButton expanded={tableExpanded} onToggle={() => setTableExpanded((v) => !v)} />
           </div>
         </div>
 
+        {tableExpanded && (
         <div className="overflow-x-auto p-5">
           {subTab === "holdings" ? (
             <table className="w-full text-left text-sm">
@@ -203,7 +209,7 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {zHoldings.map((h) => {
+                {holdingsPager.pageItems.map((h) => {
                   const pnl = Number(h.unrealized_pnl);
                   return (
                     <tr key={h.id} className="hover:bg-slate-800/30">
@@ -266,7 +272,7 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {zOrders.map((t) => (
+                {ordersPager.pageItems.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-slate-300">{t.execution_date}</td>
                     <td className="py-2.5 pr-4 font-medium text-white">{t.instrument_name}</td>
@@ -302,7 +308,18 @@ export default function ZerodhaPage({ holdings, transactions, horizon }: Zerodha
               </tfoot>
             </table>
           )}
+          <TablePagination
+            page={subTab === "holdings" ? holdingsPager.page : ordersPager.page}
+            pageSize={subTab === "holdings" ? holdingsPager.pageSize : ordersPager.pageSize}
+            totalPages={subTab === "holdings" ? holdingsPager.totalPages : ordersPager.totalPages}
+            totalItems={subTab === "holdings" ? holdingsPager.totalItems : ordersPager.totalItems}
+            startIdx={subTab === "holdings" ? holdingsPager.startIdx : ordersPager.startIdx}
+            endIdx={subTab === "holdings" ? holdingsPager.endIdx : ordersPager.endIdx}
+            onPageChange={subTab === "holdings" ? holdingsPager.setPage : ordersPager.setPage}
+            onPageSizeChange={subTab === "holdings" ? holdingsPager.setPageSize : ordersPager.setPageSize}
+          />
         </div>
+        )}
       </section>
     </div>
   );

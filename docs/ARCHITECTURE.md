@@ -8,7 +8,7 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 
 ```mermaid
 flowchart TD
-    UI["React + Vite + Tailwind UI (frontend/)\nWealth Overview | Indian Brokers Hub | US Stocks | EPF | Audit | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
+    UI["React + Vite + Tailwind UI (frontend/)\nLight/Dark Theme | Wealth Overview | Indian Brokers Hub | US Stocks | EPF | Audit & Recon | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
 
     subgraph Ingestion["Pluggable Ingestion Pipeline"]
         API -->|/api/users/id/upload & /api/ingest/sync| ING["ingest_directory (ingest.py)"]
@@ -182,3 +182,15 @@ flowchart LR
 ### B. CDSL CAS Depository Cross-Verification
 - Compares the latest `CDSL_CAS` snapshot (Demat Equity/ETF/Bond/MF + CAMS/KFintech SoA Mutual Funds) against `Groww`, `Paytm_PDF`, and `Zerodha` holdings.
 - Matches Demat positions by `(DP/Broker, ISIN)` (with scheme-token fallback for Demat MFs without ISINs) and SoA Mutual Funds by `(ISIN, normalized folio)` + scheme-token overlap, deduplicating externally tracked folios across brokers.
+
+---
+
+## 5. Frontend Architecture (`frontend/src/`)
+
+- **Top-Level Navigation (`components/PageNav.tsx`, `App.tsx`):** 6 domain tabs (`Wealth Overview`, `Indian Brokers`, `US Stocks (USD)`, `EPF & Retirement`, `Audit & Recon`, `Transactions`) plus a persistent user-profile switcher, statement upload modal, scoped re-sync menu, and Light/Dark theme toggle (`localStorage: wealth_recon_theme` + `html[data-theme="light"]` in `index.css`).
+- **Scalable Broker Hub (`pages/IndianBrokersHub.tsx`):** Driven by a declarative `BROKER_REGISTRY` (`All Brokers` default, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`) so new brokers can be added without modifying top-level navigation.
+- **Shared UI Primitives (`components/`):**
+  - `TablePagination.tsx`: `usePagination(items, 25)`, `<TablePagination />` (`10 / 25 / 50 / 100 / 250` rows/page), and `<CollapseToggleButton />` (`Expand` / `Close`) across all listing tables.
+  - `MultiSelectDropdown.tsx` & `ExportCsvButton.tsx`: Uniform checkbox filters and RFC-4180 filtered CSV export.
+  - `AssetAllocationSection.tsx` & `HoldingHorizonCard.tsx`: Recharts visualizations with consistent `sky-600` active states and `tabular-nums` typography.
+  - `EpfEligibilityPanel.tsx`: Interactive Form 31, Form 19, Form 10C, Form 10D, and Section 192A calculator with historical rule-date switching and member declaration overrides.

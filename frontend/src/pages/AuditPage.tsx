@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Building2, Calendar, CheckCircle2, FileSpreadsheet, Search, ShieldCheck } from "lucide-react";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import {
   CashflowReconciliation,
   CdslCasReconciliation,
@@ -45,6 +46,7 @@ export default function AuditPage({
   >("timeline");
   const [mfAuditBroker, setMfAuditBroker] = useState<"groww" | "paytm">("groww");
   const [equityAuditBroker, setEquityAuditBroker] = useState<"paytm" | "groww">("paytm");
+  const [sectionExpanded, setSectionExpanded] = useState(true);
   const [search, setSearch] = useState("");
 
   // Timeline filters
@@ -223,6 +225,11 @@ export default function AuditPage({
     });
   }, [sourceFiles, fileTypeFilter, search]);
 
+  const transfersPager = usePagination(filteredTransfers, 25);
+  const casPager = usePagination(filteredCasItems, 25);
+  const xirrPager = usePagination(filteredXirrHoldings, 25);
+  const filesPager = usePagination(filteredFiles, 25);
+
   return (
     <div className="space-y-6">
       {/* Scope Banner */}
@@ -255,10 +262,10 @@ export default function AuditPage({
               <button
                 key={t.id}
                 onClick={() => setSubTab(t.id as typeof subTab)}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+                className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                   subTab === t.id
-                    ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-sky-600 text-white shadow-sm"
+                    : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
                 }`}
               >
                 {t.label}
@@ -468,9 +475,11 @@ export default function AuditPage({
                 onChange={setFileTypeFilter}
               />
             )}
+            <CollapseToggleButton expanded={sectionExpanded} onToggle={() => setSectionExpanded((v) => !v)} />
           </div>
         </div>
 
+        {sectionExpanded && (
         <div className="overflow-x-auto p-5">
           {subTab === "timeline" && timeline && (() => {
             const q = search.trim().toLowerCase();
@@ -1213,7 +1222,7 @@ export default function AuditPage({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/70">
-                      {filteredTransfers.map((t, i) => (
+                      {transfersPager.pageItems.map((t, i) => (
                           <tr key={i} className="hover:bg-slate-800/30">
                             <td className="py-2">
                               <span
@@ -1238,6 +1247,16 @@ export default function AuditPage({
                         ))}
                     </tbody>
                   </table>
+                  <TablePagination
+                    page={transfersPager.page}
+                    pageSize={transfersPager.pageSize}
+                    totalPages={transfersPager.totalPages}
+                    totalItems={transfersPager.totalItems}
+                    startIdx={transfersPager.startIdx}
+                    endIdx={transfersPager.endIdx}
+                    onPageChange={transfersPager.setPage}
+                    onPageSizeChange={transfersPager.setPageSize}
+                  />
                 </div>
               )}
             </div>
@@ -1356,7 +1375,7 @@ export default function AuditPage({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/70">
-                      {filteredCasItems.map((r, i) => (
+                      {casPager.pageItems.map((r, i) => (
                         <tr key={i} className="hover:bg-slate-800/30">
                           <td className="py-2.5 pr-3">
                             <span
@@ -1402,6 +1421,16 @@ export default function AuditPage({
                       ))}
                     </tbody>
                   </table>
+                  <TablePagination
+                    page={casPager.page}
+                    pageSize={casPager.pageSize}
+                    totalPages={casPager.totalPages}
+                    totalItems={casPager.totalItems}
+                    startIdx={casPager.startIdx}
+                    endIdx={casPager.endIdx}
+                    onPageChange={casPager.setPage}
+                    onPageSizeChange={casPager.setPageSize}
+                  />
                 </>
               )}
             </div>
@@ -1476,7 +1505,7 @@ export default function AuditPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {filteredXirrHoldings.map((h, i) => (
+                  {xirrPager.pageItems.map((h, i) => (
                       <tr key={i} className="hover:bg-slate-800/30">
                         <td className="py-2.5 font-medium text-white">{h.instrument_name}</td>
                         <td className="py-2.5 text-xs text-slate-300">{h.platform}</td>
@@ -1507,6 +1536,16 @@ export default function AuditPage({
                     ))}
                 </tbody>
               </table>
+              <TablePagination
+                page={xirrPager.page}
+                pageSize={xirrPager.pageSize}
+                totalPages={xirrPager.totalPages}
+                totalItems={xirrPager.totalItems}
+                startIdx={xirrPager.startIdx}
+                endIdx={xirrPager.endIdx}
+                onPageChange={xirrPager.setPage}
+                onPageSizeChange={xirrPager.setPageSize}
+              />
             </div>
           )}
 
@@ -1529,7 +1568,7 @@ export default function AuditPage({
                   }
                 />
               </div>
-              {filteredFiles.map((f) => (
+              {filesPager.pageItems.map((f) => (
                 <div
                   key={f.id}
                   className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-800 bg-slate-950/70 p-4"
@@ -1549,9 +1588,20 @@ export default function AuditPage({
                   </div>
                 </div>
               ))}
+              <TablePagination
+                page={filesPager.page}
+                pageSize={filesPager.pageSize}
+                totalPages={filesPager.totalPages}
+                totalItems={filesPager.totalItems}
+                startIdx={filesPager.startIdx}
+                endIdx={filesPager.endIdx}
+                onPageChange={filesPager.setPage}
+                onPageSizeChange={filesPager.setPageSize}
+              />
             </div>
           )}
         </div>
+        )}
       </section>
     </div>
   );

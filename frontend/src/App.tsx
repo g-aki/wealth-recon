@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Layers, RefreshCw, Upload, Users } from "lucide-react";
+import { Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import AuditPage from "./pages/AuditPage";
@@ -39,9 +39,19 @@ export default function App() {
     const saved = localStorage.getItem("wealth_recon_user_id");
     return saved ? Number(saved) || 1 : 1;
   });
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    const saved = localStorage.getItem("wealth_recon_theme");
+    return saved === "light" ? "light" : "dark";
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("wealth_recon_theme", theme);
+  }, [theme]);
+
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userModalTab, setUserModalTab] = useState<"upload" | "users">("upload");
-  const [activeBroker, setActiveBroker] = useState<BrokerTabId>("groww");
+  const [activeBroker, setActiveBroker] = useState<BrokerTabId>("all");
 
   const [activePage, setActivePage] = useState<PageId>("all");
   const [kpis, setKpis] = useState<KPIs | null>(null);
@@ -229,6 +239,20 @@ export default function App() {
                 )}
               </select>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4 text-amber-300" />
+              ) : (
+                <Moon className="h-4 w-4 text-sky-400" />
+              )}
+              <span className="hidden sm:inline">{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
 
             <button
               onClick={() => {

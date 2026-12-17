@@ -5,6 +5,7 @@ import AssetAllocationSection, { computeAllocation } from "../components/AssetAl
 import ExportCsvButton from "../components/ExportCsvButton";
 import HoldingHorizonCard from "../components/HoldingHorizonCard";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { downloadCsv } from "../utils/csvExport";
 import {
   FundLedgerRow,
@@ -39,6 +40,7 @@ export default function PaytmPage({
   const [subTab, setSubTab] = useState<
     "mf" | "stocks" | "eq_orders" | "ats" | "mf_orders" | "ledger" | "mf_audit" | "stocks_audit"
   >("mf");
+  const [tableExpanded, setTableExpanded] = useState(true);
   const [mfAuditStatus, setMfAuditStatus] = useState<string[]>([
     "MATCHED",
     "UNIT_MISMATCH",
@@ -118,6 +120,15 @@ export default function PaytmPage({
       ? filterOrders(atsOrders, true)
       : filterOrders(mfOrders, false);
 
+  const activeListForPager = useMemo<any[]>(() => {
+    if (subTab === "mf" || subTab === "stocks") return activeHoldings;
+    if (subTab === "eq_orders" || subTab === "ats" || subTab === "mf_orders") return activeOrders;
+    if (subTab === "ledger") return paytmLedger;
+    return [];
+  }, [subTab, activeHoldings, activeOrders, paytmLedger]);
+
+  const pager = usePagination<any>(activeListForPager, 25);
+
   return (
     <div className="space-y-6">
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -174,10 +185,10 @@ export default function PaytmPage({
               <button
                 key={t.id}
                 onClick={() => setSubTab(t.id as typeof subTab)}
-                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                   subTab === t.id
-                    ? "bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-sky-600 text-white shadow-sm"
+                    : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
                 }`}
               >
                 {t.label}
@@ -334,9 +345,11 @@ export default function PaytmPage({
                 }
               }}
             />
+            <CollapseToggleButton expanded={tableExpanded} onToggle={() => setTableExpanded((v) => !v)} />
           </div>
         </div>
 
+        {tableExpanded && (
         <div className="overflow-x-auto p-5">
           {(subTab === "mf" || subTab === "stocks") && (
             <table className="w-full text-left text-sm">
@@ -352,7 +365,7 @@ export default function PaytmPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {activeHoldings.map((h) => {
+                {(pager.pageItems as typeof activeHoldings).map((h) => {
                   const pnl = Number(h.unrealized_pnl);
                   return (
                     <tr key={h.id} className="hover:bg-slate-800/30">
@@ -415,7 +428,7 @@ export default function PaytmPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {activeOrders.map((t) => (
+                {(pager.pageItems as typeof activeOrders).map((t) => (
                   <tr key={t.id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-slate-300">{t.execution_date}</td>
                     <td className="py-2.5 pr-4 text-white">{t.instrument_name}</td>
@@ -465,7 +478,7 @@ export default function PaytmPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {paytmLedger.map((l) => (
+                {(pager.pageItems as typeof paytmLedger).map((l) => (
                   <tr key={l.id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-slate-300">{l.transaction_date}</td>
                     <td className="py-2.5 pr-4 text-xs text-slate-300">{l.segment_type}</td>
@@ -727,7 +740,25 @@ export default function PaytmPage({
               </table>
             </div>
           )}
+          {(subTab === "mf" ||
+            subTab === "stocks" ||
+            subTab === "eq_orders" ||
+            subTab === "ats" ||
+            subTab === "mf_orders" ||
+            subTab === "ledger") && (
+            <TablePagination
+              page={pager.page}
+              pageSize={pager.pageSize}
+              totalPages={pager.totalPages}
+              totalItems={pager.totalItems}
+              startIdx={pager.startIdx}
+              endIdx={pager.endIdx}
+              onPageChange={pager.setPage}
+              onPageSizeChange={pager.setPageSize}
+            />
+          )}
         </div>
+        )}
       </section>
     </div>
   );

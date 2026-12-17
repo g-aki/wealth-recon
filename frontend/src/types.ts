@@ -332,7 +332,7 @@ export interface HoldingHorizonAnalysis {
   items: HorizonItem[];
 }
 
-export type BrokerTabId = "groww" | "paytm" | "zerodha" | "cams";
+export type BrokerTabId = "all" | "groww" | "paytm" | "zerodha" | "cams";
 export type PageId = "all" | "brokers" | "us_stocks" | "epf" | "audit" | "transactions";
 
 export interface UsPosition {
@@ -523,6 +523,10 @@ export const ASSET_COLORS: Record<string, string> = {
   Equity: "#818cf8",
   ETF: "#34d399",
   Bond: "#fbbf24",
+  "EPF & Retirement": "#10b981",
+  "US Equities & ESPP": "#a855f7",
+  "EPF (EPFO)": "#10b981",
+  "US Brokers (Schwab/Fidelity)": "#a855f7",
 };
 
 export const fmtINR = (val: number | string | null | undefined) => {

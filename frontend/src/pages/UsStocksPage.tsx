@@ -15,6 +15,7 @@ import {
 } from "recharts";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtNum, fmtUSD } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
@@ -33,6 +34,7 @@ const SYMBOL_BAR_COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#fb7185"
 export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
   const [groupBySymbol, setGroupBySymbol] = useState(false);
+  const [tableExpanded, setTableExpanded] = useState(true);
   const [allocView, setAllocView] = useState<"source" | "symbol" | "asset">("source");
   const [yearlyView, setYearlyView] = useState<"stock" | "total">("stock");
   const [yearlyPeriodMode, setYearlyPeriodMode] = useState<"calendar" | "fy">("calendar");
@@ -85,6 +87,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
       .sort((a, b) => b.market_value_usd - a.market_value_usd);
   }, [filteredPositions, groupBySymbol]);
 
+  const posPager = usePagination(consolidatedPositions, 25);
+
   const filteredLots = useMemo(() => {
     return lots.filter((l) => {
       if (assetFilter.length > 0 && !assetFilter.includes(l.asset_class)) return false;
@@ -98,6 +102,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
       return true;
     });
   }, [lots, assetFilter, sourceFilter, hpFilter, search]);
+
+  const lotsPager = usePagination(filteredLots, 25);
 
   const chartData = useMemo(() => {
     if (!data) return [];
@@ -871,9 +877,11 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                     ])
               }
             />
+            <CollapseToggleButton expanded={tableExpanded} onToggle={() => setTableExpanded((v) => !v)} />
           </div>
         </div>
 
+        {tableExpanded && (
         <div className="overflow-x-auto p-5">
           {subTab === "positions" ? (
             <table className="w-full text-left text-sm">
@@ -892,7 +900,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {consolidatedPositions.map((p) => (
+                {posPager.pageItems.map((p) => (
                   <tr key={`${p.symbol}-${p.broker_platform}`} className="hover:bg-slate-800/30">
                     <td className="py-3 font-semibold text-white">{p.symbol}</td>
                     <td className="py-3">
@@ -967,7 +975,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {filteredLots.map((l) => {
+                {lotsPager.pageItems.map((l) => {
                   const gl = Number(l.gain_loss);
                   return (
                     <tr key={l.id} className="hover:bg-slate-800/30">
@@ -1039,7 +1047,18 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
               </tfoot>
             </table>
           )}
+          <TablePagination
+            page={subTab === "positions" ? posPager.page : lotsPager.page}
+            pageSize={subTab === "positions" ? posPager.pageSize : lotsPager.pageSize}
+            totalPages={subTab === "positions" ? posPager.totalPages : lotsPager.totalPages}
+            totalItems={subTab === "positions" ? posPager.totalItems : lotsPager.totalItems}
+            startIdx={subTab === "positions" ? posPager.startIdx : lotsPager.startIdx}
+            endIdx={subTab === "positions" ? posPager.endIdx : lotsPager.endIdx}
+            onPageChange={subTab === "positions" ? posPager.setPage : lotsPager.setPage}
+            onPageSizeChange={subTab === "positions" ? posPager.setPageSize : lotsPager.setPageSize}
+          />
         </div>
+        )}
       </section>
     </div>
   );

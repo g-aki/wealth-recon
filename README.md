@@ -6,12 +6,12 @@
 
 ## What Wealth Recon Does
 
-- **Unified Wealth Overview (India INR + US USD + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), US equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with a scalable **Indian Brokers Hub**.
-- **Independent Holdings Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records, and **FIFO** equity tradebooks without double-counting.
+- **Unified Wealth Overview (India INR + US USD + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), US equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with combined Asset/Platform allocation (adjustable `USD/INR`), a scalable **Indian Brokers Hub** (defaulting to **All Brokers**), and collapsible paginated tables.
+- **Independent Holdings Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records (across Groww & Paytm), and **FIFO** equity tradebooks without double-counting.
 - **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
 - **EPF Consolidation & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, and calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility using versioned regulatory rules.
-- **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day ST/LT horizons**, US lot/FY breakdowns, and flags missing statement timelines across brokers, banks, and EPF.
-- **Multi-User & Export Ready:** Isolated per-user vaults and PostgreSQL records with checkbox multi-select filters and CSV export on every table.
+- **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day** (India) and **2-year** (US equity India-tax) ST/LT horizons, US lot/FY breakdowns, and flags missing statement timelines (including a **Bank × Financial Year** coverage matrix) across brokers, banks, and EPF.
+- **Multi-User, Themeable & Export Ready:** Isolated per-user vaults and PostgreSQL records, Light/Dark theme toggle, standardized tabular typography, expandable tables with pagination (`10/25/50/100/250`), checkbox multi-select filters, and CSV export on every table.
 
 ---
 

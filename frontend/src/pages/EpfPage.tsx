@@ -16,6 +16,7 @@ import {
 import EpfEligibilityPanel from "../components/EpfEligibilityPanel";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { EpfSummaryData, fmtINR } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
@@ -27,6 +28,7 @@ interface EpfPageProps {
 
 export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps) {
   const [epfTab, setEpfTab] = useState<"overview" | "eligibility" | "audit" | "ledger">("overview");
+  const [ledgerExpanded, setLedgerExpanded] = useState(true);
   const [chartView, setChartView] = useState<"fy" | "company" | "overall">("fy");
   const [chartCompanyFilter, setChartCompanyFilter] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -110,6 +112,8 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
       return true;
     });
   }, [data, companyFilter, fyFilter, typeFilter, search]);
+
+  const ledgerPager = usePagination(filteredEntries, 25);
 
   if (!data || !data.has_epf) {
     return (
@@ -752,8 +756,10 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
                 ])
               }
             />
+            <CollapseToggleButton expanded={ledgerExpanded} onToggle={() => setLedgerExpanded((v) => !v)} />
           </div>
         </div>
+        {ledgerExpanded && (
         <div className="overflow-x-auto p-5">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
@@ -770,7 +776,7 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {filteredEntries.map((e) => (
+              {ledgerPager.pageItems.map((e) => (
                 <tr key={e.id} className="hover:bg-slate-800/30">
                   <td className="py-2 pr-3">
                     <span
@@ -804,7 +810,18 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
               ))}
             </tbody>
           </table>
+          <TablePagination
+            page={ledgerPager.page}
+            pageSize={ledgerPager.pageSize}
+            totalPages={ledgerPager.totalPages}
+            totalItems={ledgerPager.totalItems}
+            startIdx={ledgerPager.startIdx}
+            endIdx={ledgerPager.endIdx}
+            onPageChange={ledgerPager.setPage}
+            onPageSizeChange={ledgerPager.setPageSize}
+          />
         </div>
+        )}
       </section>
       )}
     </div>

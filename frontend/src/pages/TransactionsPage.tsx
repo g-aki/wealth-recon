@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { LinkedMFItem, LinkedMFSummary, Transaction, fmtINR, fmtNum } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
@@ -26,6 +27,7 @@ export default function TransactionsPage({
   const [txTypeFilter, setTxTypeFilter] = useState<string[]>(ALL_TYPES);
   const [linkFilter, setLinkFilter] = useState<string[]>(["MULTI", "SINGLE"]);
   const [expandedLinkId, setExpandedLinkId] = useState<string | null>(null);
+  const [tableExpanded, setTableExpanded] = useState(true);
   const [search, setSearch] = useState("");
 
   const filteredLinkedMF = useMemo(() => {
@@ -56,6 +58,9 @@ export default function TransactionsPage({
     });
   }, [transactions, sourceFilter, assetFilter, txTypeFilter, search]);
 
+  const linkedPager = usePagination(filteredLinkedMF, 25);
+  const rawPager = usePagination(filteredRaw, 25);
+
   return (
     <div className="space-y-6">
       <section className="rounded-xl border border-slate-800 bg-slate-900/60">
@@ -63,20 +68,20 @@ export default function TransactionsPage({
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setView("linked_mf")}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                 view === "linked_mf"
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-sky-600 text-white shadow-sm"
+                  : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
               }`}
             >
               Cross-Source MF Ledger ({filteredLinkedMF.length})
             </button>
             <button
               onClick={() => setView("raw")}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                 view === "raw"
-                  ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-sky-600 text-white shadow-sm"
+                  : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
               }`}
             >
               All India Orders &amp; Trades ({filteredRaw.length})
@@ -180,6 +185,7 @@ export default function TransactionsPage({
                 />
               </>
             )}
+            <CollapseToggleButton expanded={tableExpanded} onToggle={() => setTableExpanded((v) => !v)} />
           </div>
         </div>
 
@@ -213,6 +219,7 @@ export default function TransactionsPage({
           );
         })()}
 
+        {tableExpanded && (
         <div className="overflow-x-auto p-5">
           {view === "linked_mf" ? (
             <table className="w-full text-left text-sm">
@@ -229,7 +236,7 @@ export default function TransactionsPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {filteredLinkedMF.map((item) => {
+                {linkedPager.pageItems.map((item) => {
                   const isExpanded = expandedLinkId === item.link_id;
                   return (
                     <Fragment key={item.link_id}>
@@ -340,7 +347,7 @@ export default function TransactionsPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {filteredRaw.map((t) => (
+                {rawPager.pageItems.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-slate-300">{t.execution_date}</td>
                     <td className="py-2.5 pr-4">
@@ -386,7 +393,18 @@ export default function TransactionsPage({
               </tfoot>
             </table>
           )}
+          <TablePagination
+            page={view === "linked_mf" ? linkedPager.page : rawPager.page}
+            pageSize={view === "linked_mf" ? linkedPager.pageSize : rawPager.pageSize}
+            totalPages={view === "linked_mf" ? linkedPager.totalPages : rawPager.totalPages}
+            totalItems={view === "linked_mf" ? linkedPager.totalItems : rawPager.totalItems}
+            startIdx={view === "linked_mf" ? linkedPager.startIdx : rawPager.startIdx}
+            endIdx={view === "linked_mf" ? linkedPager.endIdx : rawPager.endIdx}
+            onPageChange={view === "linked_mf" ? linkedPager.setPage : rawPager.setPage}
+            onPageSizeChange={view === "linked_mf" ? linkedPager.setPageSize : rawPager.setPageSize}
+          />
         </div>
+        )}
       </section>
     </div>
   );

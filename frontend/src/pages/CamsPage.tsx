@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
+import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { Holding, Transaction, fmtINR, fmtNum } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
@@ -14,6 +15,7 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
   const [subTab, setSubTab] = useState<"pdf_holdings" | "xls_holdings" | "pdf_tx" | "xls_tx">(
     "pdf_holdings"
   );
+  const [tableExpanded, setTableExpanded] = useState(true);
   const [txTypeFilter, setTxTypeFilter] = useState<string[]>(["BUY", "SELL"]);
   const [search, setSearch] = useState("");
 
@@ -46,6 +48,8 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
   const activeTxs = (subTab === "pdf_tx" ? filterList(pdfTxs) : filterList(xlsTxs)).filter(
     (t) => txTypeFilter.length === 0 || txTypeFilter.includes(t.transaction_type)
   );
+  const holdingsPager = usePagination(activeHoldings, 25);
+  const txsPager = usePagination(activeTxs, 25);
 
   const pdfCost = pdfHoldings.reduce((a, h) => a + Number(h.invested_value), 0);
   const pdfVal = pdfHoldings.reduce((a, h) => a + Number(h.current_value), 0);
@@ -94,10 +98,10 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
               <button
                 key={t.id}
                 onClick={() => setSubTab(t.id as typeof subTab)}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+                className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
                   subTab === t.id
-                    ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
-                    : "text-slate-400 hover:text-white"
+                    ? "bg-sky-600 text-white shadow-sm"
+                    : "border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
                 }`}
               >
                 {t.label}
@@ -151,9 +155,11 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
                     ])
               }
             />
+            <CollapseToggleButton expanded={tableExpanded} onToggle={() => setTableExpanded((v) => !v)} />
           </div>
         </div>
 
+        {tableExpanded && (
         <div className="overflow-x-auto p-5">
           {(subTab === "pdf_holdings" || subTab === "xls_holdings") && (
             <table className="w-full text-left text-sm">
@@ -169,7 +175,7 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {activeHoldings.map((h) => {
+                {holdingsPager.pageItems.map((h) => {
                   const pnl = Number(h.unrealized_pnl);
                   return (
                     <tr key={h.id} className="hover:bg-slate-800/30">
@@ -230,7 +236,7 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {activeTxs.map((t) => (
+                {txsPager.pageItems.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-800/30">
                     <td className="py-2.5 pr-4 whitespace-nowrap text-slate-300">{t.execution_date}</td>
                     <td className="py-2.5 pr-4 text-white">{t.instrument_name}</td>
@@ -266,7 +272,18 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
               </tfoot>
             </table>
           )}
+          <TablePagination
+            page={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.page : txsPager.page}
+            pageSize={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.pageSize : txsPager.pageSize}
+            totalPages={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.totalPages : txsPager.totalPages}
+            totalItems={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.totalItems : txsPager.totalItems}
+            startIdx={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.startIdx : txsPager.startIdx}
+            endIdx={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.endIdx : txsPager.endIdx}
+            onPageChange={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.setPage : txsPager.setPage}
+            onPageSizeChange={subTab === "pdf_holdings" || subTab === "xls_holdings" ? holdingsPager.setPageSize : txsPager.setPageSize}
+          />
         </div>
+        )}
       </section>
     </div>
   );
