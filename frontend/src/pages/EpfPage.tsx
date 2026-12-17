@@ -4,7 +4,10 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -21,6 +24,7 @@ interface EpfPageProps {
 }
 
 export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
+  const [chartView, setChartView] = useState<"fy" | "company" | "overall">("fy");
   const [search, setSearch] = useState("");
   const [companyFilter, setCompanyFilter] = useState<string[]>([]);
   const [fyFilter, setFyFilter] = useState<string[]>([]);
@@ -126,6 +130,160 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           </span>
         </div>
       )}
+
+      {/* Interactive EPF Contributions & Corpus Charts */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">EPF Contributions &amp; Corpus Breakdown</h2>
+            <p className="text-xs text-slate-400">
+              Visualize Employee Share, Employer Share, and Interest across Financial Years, Companies, or Overall
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+            {[
+              { id: "fy", label: "By FY" },
+              { id: "company", label: "By Company" },
+              { id: "overall", label: "Overall" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setChartView(tab.id as typeof chartView)}
+                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  chartView === tab.id
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {chartView === "fy" && (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.by_fy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="financial_year" stroke="#94a3b8" fontSize={12} />
+                <YAxis
+                  stroke="#94a3b8"
+                  fontSize={12}
+                  tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${(v / 1000).toFixed(0)}k`)}
+                />
+                <Tooltip
+                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
+                  itemStyle={{ color: "#f8fafc" }}
+                  formatter={(val: number) => fmtINR(val)}
+                />
+                <Legend />
+                <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
+                <Bar dataKey="er_contrib" name="ER Contrib" stackId="a" fill="#38bdf8" />
+                <Bar dataKey="interest" name="Interest" stackId="a" fill="#a855f7" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {chartView === "company" && (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={data.by_company.map((c) => ({
+                  ...c,
+                  short_name:
+                    c.company_name.length > 22 ? `${c.company_name.slice(0, 20)}…` : c.company_name,
+                }))}
+                margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="short_name" stroke="#94a3b8" fontSize={12} />
+                <YAxis
+                  stroke="#94a3b8"
+                  fontSize={12}
+                  tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${(v / 1000).toFixed(0)}k`)}
+                />
+                <Tooltip
+                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
+                  itemStyle={{ color: "#f8fafc" }}
+                  formatter={(val: number) => fmtINR(val)}
+                />
+                <Legend />
+                <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
+                <Bar dataKey="er_contrib" name="ER Contrib" stackId="a" fill="#38bdf8" />
+                <Bar dataKey="interest" name="Interest" stackId="a" fill="#a855f7" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {chartView === "overall" && (() => {
+          const overallSlices = [
+            { name: "Employee Share (EE)", value: s.total_ee_contrib, color: "#10b981" },
+            { name: "Employer Share (ER)", value: s.total_er_contrib, color: "#38bdf8" },
+            { name: "Interest Earned", value: s.total_interest, color: "#a855f7" },
+          ].filter((x) => x.value > 0);
+          const overallTotal = overallSlices.reduce((acc, x) => acc + x.value, 0);
+
+          return (
+            <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-2">
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={overallSlices}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={58}
+                      outerRadius={92}
+                      paddingAngle={3}
+                    >
+                      {overallSlices.map((sl) => (
+                        <Cell key={sl.name} fill={sl.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
+                      itemStyle={{ color: "#f8fafc" }}
+                      formatter={(val: number) => {
+                        const pct = overallTotal > 0 ? ((val / overallTotal) * 100).toFixed(1) : "0.0";
+                        return [`${fmtINR(val)} (${pct}%)`, ""];
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="space-y-3">
+                {overallSlices.map((sl) => {
+                  const pct = overallTotal > 0 ? ((sl.value / overallTotal) * 100).toFixed(1) : "0.0";
+                  return (
+                    <div
+                      key={sl.name}
+                      className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="h-3 w-3 rounded-full" style={{ backgroundColor: sl.color }} />
+                        <span className="text-slate-200">{sl.name}</span>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-semibold text-white">{fmtINR(sl.value)}</div>
+                        <div className="text-xs text-slate-400">{pct}%</div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-950/40 px-4 py-2 text-xs text-slate-400">
+                  <span>EPS Pension (Separate Pension Pool)</span>
+                  <span className="font-medium text-slate-200">{fmtINR(s.total_eps_pension)}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
 
       {/* Company / Member ID Breakdown */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
@@ -234,24 +392,6 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
               ])
             }
           />
-        </div>
-
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data.by_fy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-              <XAxis dataKey="financial_year" stroke="#94a3b8" fontSize={12} />
-              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `₹${(v / 100000).toFixed(1)}L`} />
-              <Tooltip
-                contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
-                formatter={(val: number) => fmtINR(val)}
-              />
-              <Legend />
-              <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
-              <Bar dataKey="er_contrib" name="ER Contrib" stackId="a" fill="#38bdf8" />
-              <Bar dataKey="interest" name="Interest" stackId="a" fill="#a855f7" />
-            </BarChart>
-          </ResponsiveContainer>
         </div>
 
         <div className="overflow-x-auto">
