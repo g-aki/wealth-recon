@@ -679,6 +679,87 @@ export interface EpfSummaryData {
   };
 }
 
+export interface EpfEligibilityCard {
+  category: string;
+  eligibility_status:
+    | "ELIGIBLE"
+    | "NOT_ELIGIBLE"
+    | "CONDITIONALLY_ELIGIBLE"
+    | "INSUFFICIENT_DATA"
+    | "REQUIRES_LEGAL_REVIEW";
+  eligible_amount: number;
+  restricted_amount: number;
+  minimum_retained_amount: number;
+  earliest_eligibility_date: string | null;
+  applicable_rule: string;
+  rule_version: string;
+  calculation_breakdown: Record<string, any>;
+  missing_information: string[];
+  assumptions: string[];
+  warnings: string[];
+  source_references: string[];
+}
+
+export interface EpfEligibilityResponse {
+  calculation_date: string;
+  disclaimer: string;
+  balances: {
+    ee_share: number;
+    er_epf_share: number;
+    interest_earned: number;
+    total_epf_balance: number;
+    previous_withdrawals_amount: number;
+    monthly_wage_estimate: number | null;
+  };
+  service_summary: {
+    total_epf_service_months: number;
+    total_epf_service_years: number;
+    total_eps_service_months: number;
+    total_eps_service_years: number;
+    eps_pre_2014_months: number;
+    eps_post_2014_months: number;
+    continuous_service_for_tax_months: number;
+    is_currently_employed: boolean | null;
+    last_exit_date: string | null;
+    unemployment_months: number | null;
+    timeline: Array<{
+      member_id: string;
+      company_name: string;
+      date_of_joining: string | null;
+      date_of_exit: string | null;
+      duration_months: number;
+      eps_applicable: boolean;
+      eps_months: number;
+      transfer_status: string;
+      transferred_to_member_id: string | null;
+      doj_source: string;
+      doe_source: string;
+    }>;
+    gaps: Array<{
+      from_company: string;
+      to_company: string;
+      gap_start: string;
+      gap_end: string;
+      gap_days: number;
+    }>;
+  };
+  cards: {
+    partial_withdrawal: EpfEligibilityCard;
+    final_settlement: EpfEligibilityCard;
+    eps_withdrawal: EpfEligibilityCard;
+    eps_pension: EpfEligibilityCard;
+    tax_implications: EpfEligibilityCard;
+  };
+  missing_information: string[];
+  pending_amendments: Array<{
+    rule_id: string;
+    legal_provision: string;
+    summary: string;
+    status: string;
+    announcement_date: string | null;
+  }>;
+}
+
 export const fmtNum = (val: number | string | null | undefined, digits = 2) => {
   if (val === null || val === undefined) return "—";
   const num = Number(val);

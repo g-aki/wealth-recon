@@ -19,6 +19,9 @@
   - **Newton-Raphson XIRR** across consolidated India, per-platform, per-holding, and US USD portfolios.
   - **Dynamic 365-Day Horizon Split** (Short-Term `< 1 Yr` vs. Long-Term `>= 1 Yr`).
   - **US Stock Lot & ESPP Analytics** with Calendar Year and Indian FY (`Apr–Mar`) purchase breakdowns.
+- **Consolidates EPF Passbooks & Evaluates Withdrawal Eligibility:**
+  - Parses multi-year, multi-employer EPFO passbooks (including legacy consolidated formats and annual passbooks) into a unified corpus, FY-wise/employer-wise breakdown, and **Transfer Reconciliation Audit** (pairing `TRANSFER_OUT` / `Para 43(1)(i)` claims against downstream `TRANSFER_IN` principal + interest).
+  - **Rule-Based EPF Withdrawal Eligibility Engine:** Versioned regulatory engine evaluating **Form 31** (Partial Withdrawal: Essential Needs, Housing, Special Circumstances), **Form 19** (Full Settlement), **Form 10C** (EPS Table D Withdrawal Benefit & Scheme Certificate), **Form 10D** (EPS Monthly Pension), and **Section 192A** (5-year continuous service tax & TDS), with historical calculation-date switching and unnotified proposal tracking.
 - **Supports Multi-User Profiles & Export:** Isolated per-user file vaults and database records, with search, checkbox multi-select filters, and filtered RFC-4180 CSV export on every table.
 
 ---
@@ -34,6 +37,7 @@
 | **Depositories & RTAs** | CAMS (CAS PDF, Valuation & Transaction `.xls`) | `.pdf`, `.xls` |
 | **US Brokers (USD)** | Charles Schwab (Equity & ESPP Lots), Fidelity (RSU/SP Lots) | `.csv` |
 | **Indian Banks** | HDFC Bank, IDFC FIRST Bank, State Bank of India (SBI) | `.csv`, `.tsv`, `.txt`, `.xls`, `.xlsx` |
+| **Retirement (EPF / EPS)** | EPFO Member Passbooks (Annual & Consolidated Multi-Year) | `.pdf`, `.xlsx`, `.xls`, `.csv` |
 
 ---
 
@@ -47,7 +51,8 @@ wealth-recon/
 │   │   ├── db.py                # PostgreSQL connection & schema init
 │   │   ├── ingest.py            # SHA-256 idempotent ingestion pipeline
 │   │   ├── compare.py           # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
-│   │   ├── analytics.py         # XIRR engine & 3-Way Bank Cashflow audit
+│   │   ├── analytics.py         # XIRR engine, 3-Way Bank audit & EPF transfer reconciliation
+│   │   ├── epf/                 # Rule-based EPF/EPS withdrawal, pension & tax eligibility engine
 │   │   └── parsers/             # Isolated BasePlatformParser implementations
 │   ├── schema.sql               # PostgreSQL DDL
 │   ├── requirements.txt         # Python dependencies
@@ -55,7 +60,7 @@ wealth-recon/
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx              # Navigation, user switcher, re-sync controls
-│   │   ├── pages/               # Overview, Groww, Paytm, Zerodha, US Stocks, CAMS, Audit, Transactions
+│   │   ├── pages/               # Overview, Groww, Paytm, Zerodha, US Stocks, CAMS, EPF, Audit, Transactions
 │   │   └── components/          # Charts, multi-select filters, CSV export, upload modal
 │   └── package.json
 └── docs/

@@ -365,7 +365,7 @@ export default function App() {
         {activePage === "cams" && <CamsPage holdings={holdings} transactions={transactions} />}
 
         {activePage === "epf" && (
-          <EpfPage data={epfSummary} onOpenUpload={() => setUserModalOpen(true)} />
+          <EpfPage data={epfSummary} userId={activeUserId} onOpenUpload={() => setUserModalOpen(true)} />
         )}
 
         {activePage === "zerodha" && (

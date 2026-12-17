@@ -1,14 +1,16 @@
 import re
 import shutil
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.analytics import get_cashflow_reconciliation, get_epf_summary, get_xirr_analysis
+from app.epf.epf_eligibility_engine import evaluate_epf_eligibility
 from app.compare import (
     compare_mf_sources,
     get_cdsl_cas_reconciliation,
@@ -694,6 +696,34 @@ def us_portfolio(user_id: int = Query(default=1)):
 @app.get("/api/epf/summary")
 def epf_summary(user_id: int = Query(default=1)):
     return get_epf_summary(user_id=user_id)
+
+
+class EpfEligibilityRequest(BaseModel):
+    user_id: int = 1
+    calculation_date: Optional[str] = None
+    declarations: Dict[str, Any] = {}
+
+
+@app.post("/api/epf/eligibility")
+def epf_eligibility(req: EpfEligibilityRequest):
+    summary = get_epf_summary(user_id=req.user_id)
+    calc_dt = date.fromisoformat(req.calculation_date) if req.calculation_date else date.today()
+    return evaluate_epf_eligibility(
+        entries=summary.get("entries", []),
+        as_of_date=calc_dt,
+        member_declarations=req.declarations,
+    )
+
+
+@app.get("/api/epf/eligibility")
+def epf_eligibility_get(user_id: int = Query(default=1), calculation_date: Optional[str] = Query(default=None)):
+    summary = get_epf_summary(user_id=user_id)
+    calc_dt = date.fromisoformat(calculation_date) if calculation_date else date.today()
+    return evaluate_epf_eligibility(
+        entries=summary.get("entries", []),
+        as_of_date=calc_dt,
+        member_declarations={},
+    )
 
 
 @app.get("/api/fund-ledger")

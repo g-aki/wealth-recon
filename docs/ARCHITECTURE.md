@@ -20,25 +20,29 @@ flowchart TD
         REG --> P5["CdslCasParser (cdsl_cas_parser.py)"]
         REG --> P6["UsStocksParser (us_stocks_parser.py)"]
         REG --> P7["BankStatementParser (bank_parser.py)"]
+        REG --> P8["EpfPassbookParser (epf_parser.py)"]
     end
 
     subgraph Storage["PostgreSQL (wealth_recon_db)"]
-        DB[("users, source_files, consolidated_holdings,\nconsolidated_transactions, broker_fund_ledger,\nus_stock_lots, bank_transactions")]
+        DB[("users, source_files, consolidated_holdings,\nconsolidated_transactions, broker_fund_ledger,\nus_stock_lots, bank_transactions, epf_passbook_entries")]
     end
 
     subgraph Engines["Audit & Analytics Engines"]
         E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow & Return Engines (analytics.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR"]
+        E2["Cashflow & Return Engines (analytics.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR | EPF Transfer Audit"]
         E3["Horizon & US Portfolio\n365-Day ST/LT Split | Calendar & Indian FY Breakdown"]
+        E4["EPF Eligibility Engine (app/epf/)\nRegulatory Registry | Service Timeline | Form 31/19/10C/10D | Sec 192A Tax"]
     end
 
     ING -->|SHA-256 Idempotent Insert| DB
     DB --> E1
     DB --> E2
     DB --> E3
+    DB --> E4
     E1 --> API
     E2 --> API
     E3 --> API
+    E4 --> API
 ```
 
 ---
@@ -55,12 +59,14 @@ erDiagram
     users ||--o{ broker_fund_ledger : owns
     users ||--o{ us_stock_lots : owns
     users ||--o{ bank_transactions : owns
+    users ||--o{ epf_passbook_entries : owns
 
     source_files ||--o{ consolidated_holdings : imports
     source_files ||--o{ consolidated_transactions : imports
     source_files ||--o{ broker_fund_ledger : imports
     source_files ||--o{ us_stock_lots : imports
     source_files ||--o{ bank_transactions : imports
+    source_files ||--o{ epf_passbook_entries : imports
 
     users {
         int id PK
@@ -131,6 +137,21 @@ erDiagram
         text matched_platform
         numeric debit
         numeric credit
+    }
+    epf_passbook_entries {
+        int id PK
+        int user_id FK
+        text uan
+        text member_id
+        text company_name
+        text financial_year
+        date transaction_date
+        text tx_type
+        numeric ee_deposit
+        numeric er_deposit
+        numeric eps_contribution
+        numeric ee_withdrawal
+        numeric er_withdrawal
     }
 ```
 

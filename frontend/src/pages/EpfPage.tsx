@@ -13,6 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import EpfEligibilityPanel from "../components/EpfEligibilityPanel";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { EpfSummaryData, fmtINR } from "../types";
@@ -20,10 +21,12 @@ import { downloadCsv } from "../utils/csvExport";
 
 interface EpfPageProps {
   data: EpfSummaryData | null;
+  userId?: number;
   onOpenUpload: () => void;
 }
 
-export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
+export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps) {
+  const [epfTab, setEpfTab] = useState<"overview" | "eligibility" | "audit" | "ledger">("overview");
   const [chartView, setChartView] = useState<"fy" | "company" | "overall">("fy");
   const [chartCompanyFilter, setChartCompanyFilter] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -180,7 +183,41 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
         </div>
       )}
 
-      {/* Interactive EPF Contributions & Corpus Charts */}
+      {/* EPF Sub-Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+        {[
+          { id: "overview", label: "Overview & Charts" },
+          { id: "eligibility", label: "Withdrawal Eligibility" },
+          {
+            id: "audit",
+            label: `Transfer Audit${
+              data.transfer_audit ? ` (${data.transfer_audit.transfers.length})` : ""
+            }`,
+          },
+          { id: "ledger", label: `Passbook Ledger (${data.entries.length})` },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setEpfTab(tab.id as typeof epfTab)}
+            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+              epfTab === tab.id
+                ? "bg-sky-600 text-white shadow-sm"
+                : "border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-white"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Sub-tab: Withdrawal Eligibility */}
+      {epfTab === "eligibility" && <EpfEligibilityPanel userId={userId} />}
+
+      {/* Sub-tab: Overview & Charts */}
+      {epfTab === "overview" && (
+        <>
+          {/* Interactive EPF Contributions & Corpus Charts */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -437,9 +474,11 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           </table>
         </div>
       </section>
+        </>
+      )}
 
-      {/* EPF Transfer Reconciliation & Data Completeness Audit */}
-      {data.transfer_audit && (
+      {/* Sub-tab: Transfer Audit */}
+      {epfTab === "audit" && data.transfer_audit && (
         <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -587,7 +626,8 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
         </section>
       )}
 
-      {/* Year-Wise Consolidated Statement + Chart */}
+      {/* Sub-tab: Overview & Charts (Year-Wise Consolidated Statement) */}
+      {epfTab === "overview" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-white">
@@ -649,8 +689,10 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           </table>
         </div>
       </section>
+      )}
 
-      {/* Passbook Ledger */}
+      {/* Sub-tab: Passbook Ledger */}
+      {epfTab === "ledger" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
           <h2 className="text-sm font-semibold text-white">
@@ -764,6 +806,7 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           </table>
         </div>
       </section>
+      )}
     </div>
   );
 }

@@ -22,7 +22,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `POST` | `/api/users/{user_id}/upload` | Upload `.xlsx`, `.xls`, `.pdf`, `.csv`, `.tsv`, `.txt` statements and parse immediately | Multipart form: `files[]`, `platform` (`Auto`, `Groww`, `Paytm Money`, `Zerodha`, `US Stocks`, `Bank Statement`, `CAMS`, `CDSL_CAS`) |
+| `POST` | `/api/users/{user_id}/upload` | Upload `.xlsx`, `.xls`, `.pdf`, `.csv`, `.tsv`, `.txt` statements and parse immediately | Multipart form: `files[]`, `platform` (`Auto`, `Groww`, `Paytm Money`, `Zerodha`, `US Stocks`, `Bank Statement`, `CAMS`, `CDSL_CAS`, `EPF`) |
 | `POST` | `/api/ingest/sync` | Re-sync statements from disk for a user | Query: `user_id`, `platform` (`All` or specific), `asset_type` (`All` or specific), `force_reparse` (`bool`) |
 
 ---
@@ -60,3 +60,13 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | --- | --- | --- | --- |
 | `GET` | `/api/analytics/holding-horizon` | Dynamic 365-day Short-Term (`< 1 Yr`) vs. Long-Term (`>= 1 Yr`) FIFO horizon breakdown across All, Groww, Paytm Money, and Zerodha | `user_id` |
 | `GET` | `/api/analytics/xirr` | Newton-Raphson Cashflow XIRR for India INR (consolidated, per-platform, per-holding) and US USD portfolios | `user_id` |
+
+---
+
+## 6. EPF Passbooks & Withdrawal Eligibility
+
+| Method | Endpoint | Description | Parameters / Body |
+| --- | --- | --- | --- |
+| `GET` | `/api/epf/summary` | Consolidated EPF corpus, employer & FY breakdowns, deduplicated ledger entries, transfer reconciliation audit, and missing FY coverage | Query: `user_id` |
+| `GET` | `/api/epf/eligibility` | Evaluate EPF/EPS withdrawal, pension, and Section 192A tax eligibility using default passbook-derived inputs | Query: `user_id`, `calculation_date` (optional `YYYY-MM-DD`) |
+| `POST` | `/api/epf/eligibility` | Evaluate Form 31, Form 19, Form 10C (Table D), Form 10D, and Section 192A tax eligibility with custom calculation date & member declarations | JSON: `{ "user_id": int, "calculation_date"?: string, "declarations": object }` |
