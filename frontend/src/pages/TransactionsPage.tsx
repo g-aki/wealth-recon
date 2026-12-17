@@ -69,7 +69,7 @@ export default function TransactionsPage({
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              Linked MF Txns ({filteredLinkedMF.length})
+              Cross-Source MF Ledger ({filteredLinkedMF.length})
             </button>
             <button
               onClick={() => setView("raw")}
@@ -79,7 +79,7 @@ export default function TransactionsPage({
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              All Raw Transactions ({filteredRaw.length})
+              All India Orders &amp; Trades ({filteredRaw.length})
             </button>
           </div>
 
@@ -182,6 +182,36 @@ export default function TransactionsPage({
             )}
           </div>
         </div>
+
+        {/* Filtered Buy/Sell Summary Strip */}
+        {(() => {
+          const rows =
+            view === "linked_mf"
+              ? filteredLinkedMF.map((r) => ({ type: r.transaction_type, amt: Number(r.gross_amount || 0) }))
+              : filteredRaw.map((r) => ({ type: r.transaction_type, amt: Number(r.gross_amount || 0) }));
+          const buyTotal = rows.filter((r) => r.type === "BUY").reduce((a, r) => a + r.amt, 0);
+          const sellTotal = rows.filter((r) => r.type === "SELL").reduce((a, r) => a + r.amt, 0);
+          return (
+            <div className="grid grid-cols-2 gap-3 border-b border-slate-800 bg-slate-950/40 px-5 py-3 text-xs sm:grid-cols-4">
+              <div>
+                <span className="text-slate-400">Records Shown: </span>
+                <span className="font-semibold text-white">{fmtNum(rows.length, 0)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Total Buy / Purchase: </span>
+                <span className="font-semibold text-emerald-300">{fmtINR(buyTotal)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Total Sell / Redeem: </span>
+                <span className="font-semibold text-amber-300">{fmtINR(sellTotal)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Net Inflow: </span>
+                <span className="font-semibold text-sky-300">{fmtINR(buyTotal - sellTotal)}</span>
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="overflow-x-auto p-5">
           {view === "linked_mf" ? (

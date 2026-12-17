@@ -6,6 +6,8 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   DollarSign,
   Landmark,
@@ -63,6 +65,7 @@ export default function OverviewPage({
   loading,
 }: OverviewPageProps) {
   const [allocationView, setAllocationView] = useState<"asset" | "platform">("asset");
+  const [holdingsExpanded, setHoldingsExpanded] = useState(false);
   const [assetFilter, setAssetFilter] = useState<string[]>(["Equity", "ETF", "Bond", "Mutual Fund"]);
   const [platformFilter, setPlatformFilter] = useState<string[]>(["Groww", "Paytm", "Zerodha"]);
   const [search, setSearch] = useState("");
@@ -340,44 +343,64 @@ export default function OverviewPage({
         />
       )}
 
-      {/* Consolidated Holdings Table */}
+      {/* Consolidated Holdings Table (Collapsible) */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
-          <h2 className="text-sm font-semibold text-white">
-            Consolidated Holdings — All Platforms ({consolidatedHoldings.length})
-          </h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search scheme, stock, ISIN..."
-                className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
-              />
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <button
+            type="button"
+            onClick={() => setHoldingsExpanded((v) => !v)}
+            className="flex items-center gap-2.5 text-left group"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 group-hover:border-sky-500 group-hover:text-white">
+              {holdingsExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                Consolidated Holdings — All Indian Platforms ({consolidatedHoldings.length})
+              </h2>
+              <p className="text-xs text-slate-400">
+                {holdingsExpanded
+                  ? "Click to collapse holdings table"
+                  : `Click to expand ${consolidatedHoldings.length} deduplicated Groww, Paytm Money & Zerodha holdings`}
+              </p>
             </div>
-            <MultiSelectDropdown
-              label="Platform"
-              options={[
-                { value: "Groww", label: "Groww" },
-                { value: "Paytm", label: "Paytm Money" },
-                { value: "Zerodha", label: "Zerodha" },
-              ]}
-              selected={platformFilter}
-              onChange={setPlatformFilter}
-            />
-            <MultiSelectDropdown
-              label="Asset Class"
-              options={[
-                { value: "Equity", label: "Stocks" },
-                { value: "ETF", label: "ETF" },
-                { value: "Bond", label: "Bond" },
-                { value: "Mutual Fund", label: "Mutual Fund" },
-              ]}
-              selected={assetFilter}
-              onChange={setAssetFilter}
-            />
+          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            {holdingsExpanded && (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search scheme, stock, ISIN..."
+                    className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <MultiSelectDropdown
+                  label="Platform"
+                  options={[
+                    { value: "Groww", label: "Groww" },
+                    { value: "Paytm", label: "Paytm Money" },
+                    { value: "Zerodha", label: "Zerodha" },
+                  ]}
+                  selected={platformFilter}
+                  onChange={setPlatformFilter}
+                />
+                <MultiSelectDropdown
+                  label="Asset Class"
+                  options={[
+                    { value: "Equity", label: "Stocks" },
+                    { value: "ETF", label: "ETF" },
+                    { value: "Bond", label: "Bond" },
+                    { value: "Mutual Fund", label: "Mutual Fund" },
+                  ]}
+                  selected={assetFilter}
+                  onChange={setAssetFilter}
+                />
+              </>
+            )}
             <ExportCsvButton
               count={consolidatedHoldings.length}
               onClick={() =>
@@ -398,7 +421,8 @@ export default function OverviewPage({
           </div>
         </div>
 
-        <div className="overflow-x-auto p-5">
+        {holdingsExpanded && (
+        <div className="overflow-x-auto border-t border-slate-800 p-5">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
@@ -483,6 +507,7 @@ export default function OverviewPage({
             </tfoot>
           </table>
         </div>
+        )}
       </section>
     </div>
   );

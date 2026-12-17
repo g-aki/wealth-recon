@@ -375,6 +375,8 @@ export default function App() {
             xirr={xirr}
             cashflowRecon={cashflowRecon}
             cdslCasRecon={cdslCasRecon}
+            paytmMfAudit={paytmMfAudit}
+            growwStocksAudit={growwStocksAudit}
           />
         )}
 

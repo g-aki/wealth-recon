@@ -32,6 +32,7 @@ const SYMBOL_BAR_COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#fb7185"
 
 export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
+  const [groupBySymbol, setGroupBySymbol] = useState(false);
   const [allocView, setAllocView] = useState<"source" | "symbol" | "asset">("source");
   const [yearlyView, setYearlyView] = useState<"stock" | "total">("stock");
   const [yearlyPeriodMode, setYearlyPeriodMode] = useState<"calendar" | "fy">("calendar");
@@ -57,6 +58,32 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
       return true;
     });
   }, [positions, assetFilter, sourceFilter, search]);
+
+  const consolidatedPositions = useMemo(() => {
+    if (!groupBySymbol) return filteredPositions;
+    const bySym = new Map<string, (typeof filteredPositions)[number] & { brokers: Set<string> }>();
+    for (const p of filteredPositions) {
+      const ex = bySym.get(p.symbol);
+      if (!ex) {
+        bySym.set(p.symbol, { ...p, brokers: new Set([p.broker_platform]) });
+      } else {
+        ex.brokers.add(p.broker_platform);
+        ex.lots_count += p.lots_count;
+        ex.quantity += p.quantity;
+        ex.cost_basis_usd += p.cost_basis_usd;
+        ex.market_value_usd += p.market_value_usd;
+        ex.gain_loss_usd += p.gain_loss_usd;
+        ex.avg_cost_usd = ex.quantity > 0 ? ex.cost_basis_usd / ex.quantity : 0;
+        ex.gain_loss_pct = ex.cost_basis_usd > 0 ? (ex.gain_loss_usd / ex.cost_basis_usd) * 100 : 0;
+      }
+    }
+    return Array.from(bySym.values())
+      .map((x) => ({
+        ...x,
+        broker_platform: Array.from(x.brokers).sort().join(" + "),
+      }))
+      .sort((a, b) => b.market_value_usd - a.market_value_usd);
+  }, [filteredPositions, groupBySymbol]);
 
   const filteredLots = useMemo(() => {
     return lots.filter((l) => {
@@ -303,15 +330,18 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-            <span>US Horizon Split (ST vs LT)</span>
+            <span>Horizon Split (India 2-Yr Rule)</span>
             <Clock className="h-4 w-4 text-indigo-400" />
           </div>
           <div className="mt-2 text-lg font-bold text-white">
             LT {s?.lt_pct ?? 0}% • ST {s?.st_pct ?? 0}%
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            LT: {fmtUSD(s?.lt_current_usd ?? 0)} • ST: {fmtUSD(s?.st_current_usd ?? 0)}
+            LT (&gt;2y): {fmtUSD(s?.lt_current_usd ?? 0)} • ST (≤2y): {fmtUSD(s?.st_current_usd ?? 0)}
           </div>
+          {s?.cutoff_date && (
+            <div className="mt-0.5 text-[11px] text-slate-500">2-Yr Cutoff: {s.cutoff_date}</div>
+          )}
         </div>
       </section>
 
@@ -434,6 +464,19 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {subTab === "positions" && (
+              <button
+                type="button"
+                onClick={() => setGroupBySymbol((v) => !v)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                  groupBySymbol
+                    ? "border-sky-500/60 bg-sky-500/15 text-sky-300"
+                    : "border-slate-700 bg-slate-950 text-slate-300 hover:text-white"
+                }`}
+              >
+                {groupBySymbol ? "Grouped by Symbol" : "Group by Symbol"}
+              </button>
+            )}
             <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
               <button
                 onClick={() => setYearlyPeriodMode("calendar")}
@@ -723,8 +766,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
             {[
-              { id: "positions", label: `Positions Summary (${positions.length})` },
-              { id: "lots", label: `Tax Lots & ESPP Detail (${lots.length})` },
+              { id: "positions", label: `Holdings Summary (${consolidatedPositions.length})` },
+              { id: "lots", label: `Tax Lots & Vesting History (${lots.length})` },
             ].map((t) => (
               <button
                 key={t.id}
@@ -741,6 +784,19 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {subTab === "positions" && (
+              <button
+                type="button"
+                onClick={() => setGroupBySymbol((v) => !v)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                  groupBySymbol
+                    ? "border-sky-500/60 bg-sky-500/15 text-sky-300"
+                    : "border-slate-700 bg-slate-950 text-slate-300 hover:text-white"
+                }`}
+              >
+                {groupBySymbol ? "Grouped by Symbol" : "Group by Symbol"}
+              </button>
+            )}
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
               <input
@@ -781,10 +837,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
               />
             )}
             <ExportCsvButton
-              count={subTab === "positions" ? filteredPositions.length : filteredLots.length}
+              count={subTab === "positions" ? consolidatedPositions.length : filteredLots.length}
               onClick={() =>
                 subTab === "positions"
-                  ? downloadCsv("us_positions_usd", filteredPositions, [
+                  ? downloadCsv("us_positions_usd", consolidatedPositions, [
                       { header: "Symbol", value: (p) => p.symbol },
                       { header: "Asset Class", value: (p) => p.asset_class },
                       { header: "Source", value: (p) => p.broker_platform },
@@ -836,7 +892,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {filteredPositions.map((p) => (
+                {consolidatedPositions.map((p) => (
                   <tr key={`${p.symbol}-${p.broker_platform}`} className="hover:bg-slate-800/30">
                     <td className="py-3 font-semibold text-white">{p.symbol}</td>
                     <td className="py-3">
@@ -863,7 +919,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                       }`}
                     >
                       {fmtUSD(p.gain_loss_usd)} ({p.gain_loss_pct >= 0 ? "+" : ""}
-                      {p.gain_loss_pct}%)
+                      {Number(p.gain_loss_pct).toFixed(2)}%)
                     </td>
                   </tr>
                 ))}
@@ -871,26 +927,26 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
               <tfoot className="border-t-2 border-slate-700 bg-slate-900/80 text-sm font-semibold text-white">
                 <tr>
                   <td colSpan={4} className="py-3 pr-4 text-right text-xs uppercase text-slate-400">
-                    Filtered Totals ({filteredPositions.length} positions)
+                    Filtered Totals ({consolidatedPositions.length} positions)
                   </td>
                   <td className="py-3 text-right text-slate-200">
-                    {fmtNum(filteredPositions.reduce((a, p) => a + p.quantity, 0), 4)}
+                    {fmtNum(consolidatedPositions.reduce((a, p) => a + p.quantity, 0), 4)}
                   </td>
                   <td colSpan={2} />
                   <td className="py-3 text-right text-slate-200">
-                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.cost_basis_usd, 0))}
+                    {fmtUSD(consolidatedPositions.reduce((a, p) => a + p.cost_basis_usd, 0))}
                   </td>
                   <td className="py-3 text-right text-white">
-                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.market_value_usd, 0))}
+                    {fmtUSD(consolidatedPositions.reduce((a, p) => a + p.market_value_usd, 0))}
                   </td>
                   <td
                     className={`py-3 text-right ${
-                      filteredPositions.reduce((a, p) => a + p.gain_loss_usd, 0) >= 0
+                      consolidatedPositions.reduce((a, p) => a + p.gain_loss_usd, 0) >= 0
                         ? "text-emerald-400"
                         : "text-rose-400"
                     }`}
                   >
-                    {fmtUSD(filteredPositions.reduce((a, p) => a + p.gain_loss_usd, 0))}
+                    {fmtUSD(consolidatedPositions.reduce((a, p) => a + p.gain_loss_usd, 0))}
                   </td>
                 </tr>
               </tfoot>

@@ -395,6 +395,7 @@ export interface UsPortfolioData {
     lt_current_usd: number;
     lt_pnl_usd: number;
     lt_pct: number;
+    cutoff_date?: string;
   };
   by_asset_class: {
     asset_class: string;

@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Building2, Calendar, CheckCircle2, FileSpreadsheet, Search } from "lucide-react";
+import { AlertTriangle, Building2, Calendar, CheckCircle2, FileSpreadsheet, Search, ShieldCheck } from "lucide-react";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import {
   CashflowReconciliation,
   CdslCasReconciliation,
   ComparisonData,
+  GrowwStocksAudit,
+  PaytmMfAudit,
   PaytmReconciliation,
   SourceFile,
   TimelineCoverage,
@@ -23,6 +25,8 @@ interface AuditPageProps {
   xirr?: XirrAnalysis | null;
   cashflowRecon?: CashflowReconciliation | null;
   cdslCasRecon?: CdslCasReconciliation | null;
+  paytmMfAudit?: PaytmMfAudit | null;
+  growwStocksAudit?: GrowwStocksAudit | null;
 }
 
 export default function AuditPage({
@@ -33,14 +37,19 @@ export default function AuditPage({
   xirr,
   cashflowRecon,
   cdslCasRecon,
+  paytmMfAudit,
+  growwStocksAudit,
 }: AuditPageProps) {
   const [subTab, setSubTab] = useState<
-    "timeline" | "cashflow_3way" | "cdsl_cas" | "xirr_perf" | "groww_cams" | "paytm_3way" | "files"
+    "timeline" | "cashflow_3way" | "cdsl_cas" | "mf_rta_audit" | "equity_fifo_audit" | "xirr_perf" | "files"
   >("timeline");
+  const [mfAuditBroker, setMfAuditBroker] = useState<"groww" | "paytm">("groww");
+  const [equityAuditBroker, setEquityAuditBroker] = useState<"paytm" | "groww">("paytm");
   const [search, setSearch] = useState("");
 
   // Timeline filters
   const [timelineSourceFilter, setTimelineSourceFilter] = useState<string[]>([]);
+  const [timelineFyFilter, setTimelineFyFilter] = useState<string[]>([]);
   const [timelineStatusFilter, setTimelineStatusFilter] = useState<string[]>([]);
 
   // 3-Way Cashflow filters
@@ -115,6 +124,17 @@ export default function AuditPage({
       ...bankTimelines.map((b) => ({ value: b.bank_name, label: b.bank_name })),
     ];
     return opts;
+  }, [bankTimelines]);
+
+  const timelineFyOptions = useMemo(() => {
+    const fys = new Set<string>();
+    for (const b of bankTimelines) {
+      for (const fy of b.covered_fys) fys.add(fy);
+      for (const f of b.files) if (f.fy_label) fys.add(f.fy_label);
+    }
+    return Array.from(fys)
+      .sort()
+      .map((v) => ({ value: v, label: v }));
   }, [bankTimelines]);
 
   const cfBankOptions = useMemo(() => {
@@ -205,16 +225,31 @@ export default function AuditPage({
 
   return (
     <div className="space-y-6">
+      {/* Scope Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-300">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-sky-400" />
+          <span>
+            <strong className="text-white">India Investments &amp; Bank Audit Scope:</strong> Reconciles Indian
+            Equities, Mutual Funds, ETFs, Bonds &amp; Indian Bank Cashflows across Groww, Paytm Money, Zerodha, CAMS,
+            and CDSL CAS.
+          </span>
+        </div>
+        <span className="text-slate-400">
+          US Equities &amp; EPF/Retirement have dedicated audit sections in their respective tabs.
+        </span>
+      </div>
+
       <section className="rounded-xl border border-slate-800 bg-slate-900/60">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { id: "timeline", label: "Timeline Coverage & Gaps" },
-              { id: "cashflow_3way", label: "3-Way Cashflow Audit" },
-              { id: "cdsl_cas", label: "CDSL CAS Audit" },
+              { id: "timeline", label: "Statement Coverage" },
+              { id: "cashflow_3way", label: "Bank ↔ Broker Cashflows" },
+              { id: "cdsl_cas", label: "Depository (CDSL CAS)" },
+              { id: "mf_rta_audit", label: "RTA MF Audit (CAMS)" },
+              { id: "equity_fifo_audit", label: "Equity FIFO & Ledger" },
               { id: "xirr_perf", label: "XIRR Performance" },
-              { id: "groww_cams", label: "Groww vs CAMS MF Audit" },
-              { id: "paytm_3way", label: "Paytm 3-Way Audit" },
               { id: "files", label: `Imported Files (${sourceFiles.length})` },
             ].map((t) => (
               <button
@@ -258,11 +293,19 @@ export default function AuditPage({
             {subTab === "timeline" && (
               <>
                 <MultiSelectDropdown
-                  label="Source"
+                  label="Source / Bank"
                   options={timelineSourceOptions}
                   selected={timelineSourceFilter}
                   onChange={setTimelineSourceFilter}
                 />
+                {timelineFyOptions.length > 0 && (
+                  <MultiSelectDropdown
+                    label="Financial Year"
+                    options={timelineFyOptions}
+                    selected={timelineFyFilter}
+                    onChange={setTimelineFyFilter}
+                  />
+                )}
                 <MultiSelectDropdown
                   label="Status"
                   options={[
@@ -365,32 +408,56 @@ export default function AuditPage({
               </>
             )}
 
-            {subTab === "groww_cams" && (
-              <MultiSelectDropdown
-                label="Status"
-                options={[
-                  { value: "MATCHED", label: "Matched" },
-                  { value: "UNIT_MISMATCH", label: "Unit Diff" },
-                  { value: "ONLY_IN_GROWW", label: "Only in Groww" },
-                  { value: "ONLY_IN_CAMS", label: "Only in CAMS" },
-                ]}
-                selected={mfStatusFilter}
-                onChange={setMfStatusFilter}
-              />
+            {subTab === "mf_rta_audit" && (
+              <>
+                <select
+                  value={mfAuditBroker}
+                  onChange={(e) => setMfAuditBroker(e.target.value as "groww" | "paytm")}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="groww">Broker: Groww vs CAMS</option>
+                  <option value="paytm">Broker: Paytm Money vs CAMS</option>
+                </select>
+                {mfAuditBroker === "groww" && (
+                  <MultiSelectDropdown
+                    label="Status"
+                    options={[
+                      { value: "MATCHED", label: "Matched" },
+                      { value: "UNIT_MISMATCH", label: "Unit Diff" },
+                      { value: "ONLY_IN_GROWW", label: "Only in Groww" },
+                      { value: "ONLY_IN_CAMS", label: "Only in CAMS" },
+                    ]}
+                    selected={mfStatusFilter}
+                    onChange={setMfStatusFilter}
+                  />
+                )}
+              </>
             )}
 
-            {subTab === "paytm_3way" && (
-              <MultiSelectDropdown
-                label="Status"
-                options={[
-                  { value: "EXACT_MATCH", label: "Exact Match" },
-                  { value: "CORPORATE_ACTION", label: "Corporate Action" },
-                  { value: "NO_TRADEBOOK_COST", label: "No Tradebook Cost" },
-                  { value: "GAP_MISMATCH", label: "Gap Mismatch" },
-                ]}
-                selected={paytmStatusFilter}
-                onChange={setPaytmStatusFilter}
-              />
+            {subTab === "equity_fifo_audit" && (
+              <>
+                <select
+                  value={equityAuditBroker}
+                  onChange={(e) => setEquityAuditBroker(e.target.value as "paytm" | "groww")}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="paytm">Broker: Paytm Money (3-Way)</option>
+                  <option value="groww">Broker: Groww (FIFO)</option>
+                </select>
+                {equityAuditBroker === "paytm" && (
+                  <MultiSelectDropdown
+                    label="Status"
+                    options={[
+                      { value: "EXACT_MATCH", label: "Exact Match" },
+                      { value: "CORPORATE_ACTION", label: "Corporate Action" },
+                      { value: "NO_TRADEBOOK_COST", label: "No Tradebook Cost" },
+                      { value: "GAP_MISMATCH", label: "Gap Mismatch" },
+                    ]}
+                    selected={paytmStatusFilter}
+                    onChange={setPaytmStatusFilter}
+                  />
+                )}
+              </>
             )}
 
             {subTab === "files" && (
@@ -435,13 +502,22 @@ export default function AuditPage({
                 `Paytm Money Fund Ledger Coverage ${timeline.paytm_fund_ledger.files.map((f) => f.filename).join(" ")}`,
                 timeline.paytm_fund_ledger.missing_gaps.length > 0
               );
-            const visibleBanks = bankTimelines.filter((b) =>
-              matchTimelineFilter(
+            const visibleBanks = bankTimelines.filter((b) => {
+              if (
+                timelineFyFilter.length > 0 &&
+                !b.covered_fys.some((fy) => timelineFyFilter.includes(fy))
+              ) {
+                return false;
+              }
+              return matchTimelineFilter(
                 b.bank_name,
                 `${b.bank_name} ${b.covered_fys.join(" ")} ${b.files.map((f) => `${f.filename} ${f.fy_label}`).join(" ")}`,
                 b.missing_gaps.length > 0
-              )
-            );
+              );
+            });
+            const matrixFys = (
+              timelineFyFilter.length > 0 ? timelineFyFilter : timelineFyOptions.map((o) => o.value)
+            ).sort();
 
             return (
               <div className="space-y-6">
@@ -520,8 +596,67 @@ export default function AuditPage({
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
                       <Building2 className="h-4 w-4 text-sky-400" />
-                      Bank Statement Coverage &amp; FY Gaps ({visibleBanks.length})
+                      Bank Statement Coverage Matrix (Bank × Financial Year)
                     </div>
+                    {matrixFys.length > 0 && (
+                      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                        <table className="w-full min-w-[600px] text-left text-xs">
+                          <thead className="border-b border-slate-800 uppercase text-slate-400">
+                            <tr>
+                              <th className="pb-2.5 pr-4 font-medium">Bank</th>
+                              {matrixFys.map((fy) => (
+                                <th key={fy} className="pb-2.5 px-3 text-center font-medium whitespace-nowrap">
+                                  {fy}
+                                </th>
+                              ))}
+                              <th className="pb-2.5 pl-3 text-right font-medium">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/70">
+                            {visibleBanks.map((bank) => (
+                              <tr key={bank.bank_name} className="hover:bg-slate-900/50">
+                                <td className="py-2.5 pr-4 font-medium text-white whitespace-nowrap">
+                                  {bank.bank_name}
+                                </td>
+                                {matrixFys.map((fy) => {
+                                  const fyFiles = bank.files.filter(
+                                    (f) => f.fy_label === fy || bank.covered_fys.includes(fy) && f.fy_label?.includes(fy.replace("FY ", ""))
+                                  );
+                                  const isCovered = bank.covered_fys.includes(fy) || fyFiles.length > 0;
+                                  const totalRows = fyFiles.reduce((acc, f) => acc + f.rows_parsed, 0);
+                                  return (
+                                    <td key={fy} className="py-2.5 px-3 text-center whitespace-nowrap">
+                                      {isCovered ? (
+                                        <span
+                                          title={fyFiles.map((f) => f.filename).join(", ")}
+                                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300"
+                                        >
+                                          <CheckCircle2 className="h-3 w-3" />
+                                          {totalRows > 0 ? `${totalRows} rows` : "Covered"}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-block rounded-md bg-slate-800/80 px-2 py-0.5 text-slate-500">
+                                          —
+                                        </span>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                                <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                                  {bank.missing_gaps.length === 0 ? (
+                                    <span className="text-emerald-400 font-medium">Complete</span>
+                                  ) : (
+                                    <span className="text-amber-300 font-medium">
+                                      {bank.missing_gaps.length} gap(s)
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                     {visibleBanks.map((bank) => (
                       <div key={bank.bank_name} className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -605,7 +740,67 @@ export default function AuditPage({
             );
           })()}
 
-          {subTab === "groww_cams" && comparison && (
+          {subTab === "mf_rta_audit" && mfAuditBroker === "paytm" && paytmMfAudit && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">Paytm MF vs CAMS Summary</div>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                    <span className="rounded-md bg-emerald-500/15 px-2.5 py-1 text-emerald-300">
+                      Matched: {paytmMfAudit.summary.status_counts.MATCHED ?? 0}
+                    </span>
+                    <span className="rounded-md bg-amber-500/15 px-2.5 py-1 text-amber-300">
+                      Unit Diff: {paytmMfAudit.summary.status_counts.UNIT_MISMATCH ?? 0}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">Paytm MF Valuation</div>
+                  <div className="mt-2 text-lg font-semibold text-white">
+                    {fmtINR(paytmMfAudit.summary.paytm_total_value)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">Paytm Orders Confirmed in CAMS</div>
+                  <div className="mt-2 text-lg font-semibold text-sky-400">
+                    {paytmMfAudit.summary.paytm_confirmed_in_cams} / {paytmMfAudit.summary.paytm_orders_count}
+                  </div>
+                </div>
+              </div>
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="pb-3 pr-3 font-medium">Status</th>
+                    <th className="pb-3 pr-3 font-medium">Folio</th>
+                    <th className="pb-3 pr-4 font-medium">Scheme</th>
+                    <th className="pb-3 text-right font-medium">Paytm Units</th>
+                    <th className="pb-3 text-right font-medium">CAMS Units</th>
+                    <th className="pb-3 text-right font-medium">Unit Diff</th>
+                    <th className="pb-3 text-right font-medium">Paytm Val</th>
+                    <th className="pb-3 text-right font-medium">CAMS Val</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {paytmMfAudit.items.map((row, idx) => (
+                    <tr key={`${row.folio_no}-${idx}`} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 pr-3">
+                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-200">{row.status}</span>
+                      </td>
+                      <td className="py-2.5 pr-3 text-xs text-slate-300">{row.folio_no}</td>
+                      <td className="py-2.5 pr-4 text-white">{row.paytm_scheme || row.cams_scheme}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtNum(row.paytm_units, 3)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtNum(row.cams_units, 3)}</td>
+                      <td className="py-2.5 text-right text-slate-400">{fmtNum(row.unit_diff, 3)}</td>
+                      <td className="py-2.5 text-right text-white">{fmtINR(row.paytm_value)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtINR(row.cams_value)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTab === "mf_rta_audit" && mfAuditBroker === "groww" && comparison && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
@@ -732,7 +927,63 @@ export default function AuditPage({
             </div>
           )}
 
-          {subTab === "paytm_3way" && paytmRecon && (
+          {subTab === "equity_fifo_audit" && equityAuditBroker === "groww" && growwStocksAudit && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">Groww FIFO Matches</div>
+                  <div className="mt-1 text-lg font-semibold text-emerald-400">
+                    {growwStocksAudit.summary.exact_qty_matches} / {growwStocksAudit.summary.holdings_count} Exact
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">Reported Invested</div>
+                  <div className="mt-1 text-lg font-semibold text-white">
+                    {fmtINR(growwStocksAudit.summary.total_reported_cost)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="text-xs uppercase text-slate-400">FIFO Derived Invested</div>
+                  <div className="mt-1 text-lg font-semibold text-sky-400">
+                    {fmtINR(growwStocksAudit.summary.total_fifo_cost)}
+                  </div>
+                </div>
+              </div>
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="pb-3 pr-3 font-medium">Status</th>
+                    <th className="pb-3 pr-4 font-medium">Stock / ETF</th>
+                    <th className="pb-3 text-right font-medium">Holdings Qty</th>
+                    <th className="pb-3 text-right font-medium">FIFO Qty</th>
+                    <th className="pb-3 text-right font-medium">Reported Cost</th>
+                    <th className="pb-3 text-right font-medium">FIFO Cost</th>
+                    <th className="pb-3 text-right font-medium">Cost Diff</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {growwStocksAudit.items.map((r, idx) => (
+                    <tr key={`${r.isin}-${idx}`} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 pr-3">
+                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-200">{r.status}</span>
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <div className="font-medium text-white">{r.instrument_name}</div>
+                        <div className="text-xs text-slate-400">{r.isin}</div>
+                      </td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtNum(r.holding_qty, 0)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtNum(r.fifo_qty, 0)}</td>
+                      <td className="py-2.5 text-right text-slate-200">{fmtINR(r.reported_cost)}</td>
+                      <td className="py-2.5 text-right text-sky-300">{fmtINR(r.fifo_cost)}</td>
+                      <td className="py-2.5 text-right text-slate-300">{fmtINR(r.cost_diff)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {subTab === "equity_fifo_audit" && equityAuditBroker === "paytm" && paytmRecon && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
                 <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4">

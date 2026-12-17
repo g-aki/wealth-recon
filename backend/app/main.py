@@ -543,9 +543,16 @@ def us_portfolio(user_id: int = Query(default=1)):
         lt_cur = Decimal("0")
         lt_pnl = Decimal("0")
 
+        today = date.today()
+        try:
+            cutoff_2yr = today.replace(year=today.year - 2)
+        except ValueError:
+            cutoff_2yr = date(today.year - 2, 2, 28)
+
         by_asset: dict = {}
         by_source: dict = {}
         positions_map: dict = {}
+        out_lots: list = []
 
         for r in lots:
             qty = Decimal(str(r["quantity"]))
@@ -554,12 +561,21 @@ def us_portfolio(user_id: int = Query(default=1)):
             pnl = Decimal(str(r["gain_loss"]))
             cur_price = Decimal(str(r["current_price"]))
 
+            acq_raw = r["acquired_date"]
+            acq_dt = acq_raw if isinstance(acq_raw, date) else date.fromisoformat(str(acq_raw)[:10])
+            is_long_term = acq_dt <= cutoff_2yr
+            india_hp = "Long Term" if is_long_term else "Short Term"
+
+            lot_dict = dict(r)
+            lot_dict["holding_period"] = india_hp
+            out_lots.append(lot_dict)
+
             total_inv += inv
             total_cur += cur
             total_pnl += pnl
             total_shares += qty
 
-            if "long" in str(r["holding_period"]).lower():
+            if is_long_term:
                 lt_inv += inv
                 lt_cur += cur
                 lt_pnl += pnl
@@ -607,7 +623,7 @@ def us_portfolio(user_id: int = Query(default=1)):
             pos["market_value_usd"] += cur
             pos["gain_loss_usd"] += pnl
             pos["lots_count"] += 1
-            if "long" in str(r["holding_period"]).lower():
+            if is_long_term:
                 pos["lt_value_usd"] += cur
             else:
                 pos["st_value_usd"] += cur
@@ -683,11 +699,12 @@ def us_portfolio(user_id: int = Query(default=1)):
                 "lt_current_usd": float(lt_cur),
                 "lt_pnl_usd": float(lt_pnl),
                 "lt_pct": float(((lt_cur / total_cur) * Decimal("100")).quantize(Decimal("0.01"))) if total_cur > 0 else 0.0,
+                "cutoff_date": cutoff_2yr.isoformat(),
             },
             "by_asset_class": asset_list,
             "by_source": source_list,
             "positions": positions,
-            "lots": [dict(l) for l in lots],
+            "lots": out_lots,
         }
     finally:
         conn.close()
