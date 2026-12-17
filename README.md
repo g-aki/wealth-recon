@@ -1,28 +1,17 @@
 # Wealth Recon
 
-**Wealth Recon** is a local-first, multi-broker portfolio consolidation and audit platform. It ingests raw statements from Indian brokers, depositories, US brokers, and Indian bank accounts into PostgreSQL and cross-verifies every unit, cash transfer, and holding across independent sources.
+**Wealth Recon** is a local-first personal wealth consolidation and audit platform. It ingests raw statements from Indian brokers, depositories, US brokers, Indian banks, and EPF accounts into PostgreSQL—reconciling every unit, cashflow, and retirement transfer across independent sources.
 
 ---
 
 ## What Wealth Recon Does
 
-- **Consolidates Multi-Broker Portfolios (India INR + US USD):** Combines holdings and transactions from Groww, Paytm Money, Zerodha, CAMS/KFintech, CDSL CAS, Charles Schwab (including ESPP), and Fidelity (RSU/Stock Plan) without double-counting externally tracked funds.
-- **Audits Holdings Against Independent Sources:**
-  - **CDSL CAS Audit:** Cross-verifies broker-reported Equities, ETFs, Bonds/NCDs, Demat MFs, and CAMS/KFintech SoA Mutual Funds against official CDSL Consolidated Account Statements.
-  - **Mutual Fund RTA Audit:** Compares Groww and Paytm Money MF units against CAMS/KFintech records (`MATCHED`, `UNIT_MISMATCH`, `ONLY_IN_GROWW`, `ONLY_IN_CAMS`).
-  - **Equity FIFO Audit:** Reconciles Demat quantities and reported invested cost against FIFO order history (`Tradebook` + `ATS` + `Order History`).
-- **Reconciles Bank Cashflows (3-Way Audit):**
-  - Parses HDFC Bank, IDFC FIRST Bank, and SBI statements to track money leaving your bank (`TO_BROKER`), returning (`FROM_BROKER`), dividends, savings/NCD interest, and failed/reversed UPI debits (`SETTLED`).
-  - Matches bank outflows against broker fund ledgers, direct UPI Mutual Fund orders (accounting for 0.005% RTA stamp duty), and IPO/Bond/NFO applications.
-- **Detects Missing Statement Timelines:** Flags missing date ranges in equity tradebooks and missing Indian Financial Years (`Apr–Mar`) in bank statements.
-- **Computes True Returns & Holding Horizons:**
-  - **Newton-Raphson XIRR** across consolidated India, per-platform, per-holding, and US USD portfolios.
-  - **Dynamic 365-Day Horizon Split** (Short-Term `< 1 Yr` vs. Long-Term `>= 1 Yr`).
-  - **US Stock Lot & ESPP Analytics** with Calendar Year and Indian FY (`Apr–Mar`) purchase breakdowns.
-- **Consolidates EPF Passbooks & Evaluates Withdrawal Eligibility:**
-  - Parses multi-year, multi-employer EPFO passbooks (including legacy consolidated formats and annual passbooks) into a unified corpus, FY-wise/employer-wise breakdown, and **Transfer Reconciliation Audit** (pairing `TRANSFER_OUT` / `Para 43(1)(i)` claims against downstream `TRANSFER_IN` principal + interest).
-  - **Rule-Based EPF Withdrawal Eligibility Engine:** Versioned regulatory engine evaluating **Form 31** (Partial Withdrawal: Essential Needs, Housing, Special Circumstances), **Form 19** (Full Settlement), **Form 10C** (EPS Table D Withdrawal Benefit & Scheme Certificate), **Form 10D** (EPS Monthly Pension), and **Section 192A** (5-year continuous service tax & TDS), with historical calculation-date switching and unnotified proposal tracking.
-- **Supports Multi-User Profiles & Export:** Isolated per-user file vaults and database records, with search, checkbox multi-select filters, and filtered RFC-4180 CSV export on every table.
+- **Unified Wealth Overview (India INR + US USD + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), US equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with a scalable **Indian Brokers Hub**.
+- **Independent Holdings Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records, and **FIFO** equity tradebooks without double-counting.
+- **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
+- **EPF Consolidation & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, and calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility using versioned regulatory rules.
+- **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day ST/LT horizons**, US lot/FY breakdowns, and flags missing statement timelines across brokers, banks, and EPF.
+- **Multi-User & Export Ready:** Isolated per-user vaults and PostgreSQL records with checkbox multi-select filters and CSV export on every table.
 
 ---
 
@@ -60,7 +49,7 @@ wealth-recon/
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx              # Navigation, user switcher, re-sync controls
-│   │   ├── pages/               # Overview, Groww, Paytm, Zerodha, US Stocks, CAMS, EPF, Audit, Transactions
+│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub, US Stocks, EPF, Audit, Transactions
 │   │   └── components/          # Charts, multi-select filters, CSV export, upload modal
 │   └── package.json
 └── docs/

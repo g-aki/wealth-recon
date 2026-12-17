@@ -3,16 +3,14 @@ import { Layers, RefreshCw, Upload, Users } from "lucide-react";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import AuditPage from "./pages/AuditPage";
-import CamsPage from "./pages/CamsPage";
 import EpfPage from "./pages/EpfPage";
-import GrowwPage from "./pages/GrowwPage";
+import IndianBrokersHub from "./pages/IndianBrokersHub";
 import OverviewPage from "./pages/OverviewPage";
-import PaytmPage from "./pages/PaytmPage";
 import TransactionsPage from "./pages/TransactionsPage";
 import UsStocksPage from "./pages/UsStocksPage";
-import ZerodhaPage from "./pages/ZerodhaPage";
 import {
   AssetAllocation,
+  BrokerTabId,
   CashflowReconciliation,
   CdslCasReconciliation,
   ComparisonData,
@@ -43,6 +41,7 @@ export default function App() {
   });
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userModalTab, setUserModalTab] = useState<"upload" | "users">("upload");
+  const [activeBroker, setActiveBroker] = useState<BrokerTabId>("groww");
 
   const [activePage, setActivePage] = useState<PageId>("all");
   const [kpis, setKpis] = useState<KPIs | null>(null);
@@ -334,42 +333,35 @@ export default function App() {
             timeline={timeline}
             horizon={horizon}
             xirr={xirr}
+            usPortfolio={usPortfolio}
+            epfSummary={epfSummary}
+            onNavigate={(page, broker) => {
+              setActivePage(page);
+              if (broker) setActiveBroker(broker);
+            }}
             loading={loading}
           />
         )}
 
-        {activePage === "groww" && (
-          <GrowwPage
+        {activePage === "brokers" && (
+          <IndianBrokersHub
+            activeBroker={activeBroker}
+            onSelectBroker={setActiveBroker}
             holdings={holdings}
             transactions={transactions}
             fundLedger={fundLedger}
             growwCashBalance={kpis?.groww_cash_balance ?? 0}
+            paytmCashBalance={kpis?.paytm_cash_balance ?? 0}
             comparison={comparison}
             growwStocksAudit={growwStocksAudit}
-            horizon={horizon}
-          />
-        )}
-
-        {activePage === "paytm" && (
-          <PaytmPage
-            holdings={holdings}
-            transactions={transactions}
-            fundLedger={fundLedger}
-            paytmCashBalance={kpis?.paytm_cash_balance ?? 0}
             paytmMfAudit={paytmMfAudit}
             paytmRecon={paytmRecon}
             horizon={horizon}
           />
         )}
 
-        {activePage === "cams" && <CamsPage holdings={holdings} transactions={transactions} />}
-
         {activePage === "epf" && (
           <EpfPage data={epfSummary} userId={activeUserId} onOpenUpload={() => setUserModalOpen(true)} />
-        )}
-
-        {activePage === "zerodha" && (
-          <ZerodhaPage holdings={holdings} transactions={transactions} horizon={horizon} />
         )}
 
         {activePage === "us_stocks" && <UsStocksPage data={usPortfolio} xirr={xirr} />}

@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  Building2,
   Calendar,
   CheckCircle2,
   Database,
+  DollarSign,
+  Landmark,
   Search,
   TrendingUp,
   Wallet,
@@ -17,14 +20,19 @@ import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { downloadCsv } from "../utils/csvExport";
 import {
   AssetAllocation,
+  BrokerTabId,
+  EpfSummaryData,
   Holding,
   HoldingHorizonAnalysis,
   KPIs,
+  PageId,
   SourceFile,
   TimelineCoverage,
+  UsPortfolioData,
   XirrAnalysis,
   fmtINR,
   fmtNum,
+  fmtUSD,
 } from "../types";
 
 interface OverviewPageProps {
@@ -35,6 +43,9 @@ interface OverviewPageProps {
   timeline: TimelineCoverage | null;
   horizon: HoldingHorizonAnalysis | null;
   xirr?: XirrAnalysis | null;
+  usPortfolio?: UsPortfolioData | null;
+  epfSummary?: EpfSummaryData | null;
+  onNavigate?: (page: PageId, brokerId?: BrokerTabId) => void;
   loading: boolean;
 }
 
@@ -46,6 +57,9 @@ export default function OverviewPage({
   timeline,
   horizon,
   xirr,
+  usPortfolio,
+  epfSummary,
+  onNavigate,
   loading,
 }: OverviewPageProps) {
   const [allocationView, setAllocationView] = useState<"asset" | "platform">("asset");
@@ -80,8 +94,85 @@ export default function OverviewPage({
     });
   }, [holdings, assetFilter, platformFilter, search]);
 
+  const cashTotal = (kpis?.groww_cash_balance ?? 0) + (kpis?.paytm_cash_balance ?? 0);
+  const indiaMarketVal = (kpis?.current_value ?? 0) + cashTotal;
+  const epfBal = epfSummary?.has_epf ? epfSummary.summary.net_epf_balance : 0;
+  const totalIndiaWealth = indiaMarketVal + epfBal;
+  const usSummary = usPortfolio?.summary;
+
   return (
     <div className="space-y-6">
+      {/* Global Wealth Pillars (India Market + EPF + US Equities) */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">Total Wealth Pillars (India INR + US USD)</h2>
+            <p className="text-xs text-slate-400">
+              Consolidated view across Indian Brokers, Retirement (EPF), and US Equities — click any pillar to drill down
+            </p>
+          </div>
+          <div className="text-right">
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">Total India INR Wealth</div>
+            <div className="text-xl font-bold text-emerald-400">{loading ? "—" : fmtINR(totalIndiaWealth)}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => onNavigate?.("brokers")}
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-sky-500/50 hover:bg-slate-950"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Indian Brokers (INR)</span>
+              <Building2 className="h-4 w-4 text-sky-400" />
+            </div>
+            <div className="mt-1.5 text-xl font-bold text-white">{loading ? "—" : fmtINR(indiaMarketVal)}</div>
+            <div className="mt-1 text-xs text-slate-400">
+              Invested: {fmtINR(kpis?.total_invested)} • Cash: {fmtINR(cashTotal)}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.("epf")}
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-emerald-500/50 hover:bg-slate-950"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>EPF &amp; Retirement (INR)</span>
+              <Landmark className="h-4 w-4 text-emerald-400" />
+            </div>
+            <div className="mt-1.5 text-xl font-bold text-emerald-300">
+              {epfSummary?.has_epf ? fmtINR(epfBal) : "—"}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">
+              {epfSummary?.has_epf
+                ? `${epfSummary.summary.companies_count} employers • Interest: ${fmtINR(epfSummary.summary.total_interest)}`
+                : "Upload EPF passbooks to track"}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.("us_stocks")}
+            className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-indigo-500/50 hover:bg-slate-950"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>US Equities &amp; ESPP (USD)</span>
+              <DollarSign className="h-4 w-4 text-indigo-400" />
+            </div>
+            <div className="mt-1.5 text-xl font-bold text-indigo-300">
+              {usSummary && usSummary.lots_count > 0 ? fmtUSD(usSummary.current_value_usd) : "—"}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">
+              {usSummary && usSummary.lots_count > 0
+                ? `${usSummary.positions_count} symbols • ${usSummary.lots_count} lots • P&L: ${fmtUSD(usSummary.unrealized_pnl_usd)}`
+                : "Upload Schwab / Fidelity CSVs"}
+            </div>
+          </button>
+        </div>
+      </section>
+
       {/* KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">

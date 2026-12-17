@@ -332,7 +332,8 @@ export interface HoldingHorizonAnalysis {
   items: HorizonItem[];
 }
 
-export type PageId = "all" | "groww" | "paytm" | "zerodha" | "us_stocks" | "cams" | "epf" | "audit" | "transactions";
+export type BrokerTabId = "groww" | "paytm" | "zerodha" | "cams";
+export type PageId = "all" | "brokers" | "us_stocks" | "epf" | "audit" | "transactions";
 
 export interface UsPosition {
   symbol: string;

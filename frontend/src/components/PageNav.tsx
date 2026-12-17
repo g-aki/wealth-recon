@@ -3,11 +3,9 @@ import {
   ArrowLeftRight,
   Building2,
   DollarSign,
-  FileCheck2,
   Landmark,
   LayoutDashboard,
   ShieldAlert,
-  TrendingUp,
 } from "lucide-react";
 import { PageId } from "../types";
 
@@ -18,14 +16,11 @@ interface PageNavProps {
 }
 
 const NAV_ITEMS: { id: PageId; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: "all", label: "All (Consolidated)", icon: LayoutDashboard },
-  { id: "groww", label: "Groww", icon: TrendingUp },
-  { id: "paytm", label: "Paytm Money", icon: Building2 },
-  { id: "zerodha", label: "Zerodha", icon: TrendingUp },
+  { id: "all", label: "Wealth Overview", icon: LayoutDashboard },
+  { id: "brokers", label: "Indian Brokers", icon: Building2 },
   { id: "us_stocks", label: "US Stocks (USD)", icon: DollarSign },
-  { id: "cams", label: "CAMS", icon: FileCheck2 },
-  { id: "epf", label: "EPF", icon: Landmark },
-  { id: "audit", label: "Audit", icon: ShieldAlert },
+  { id: "epf", label: "EPF & Retirement", icon: Landmark },
+  { id: "audit", label: "Audit & Recon", icon: ShieldAlert },
   { id: "transactions", label: "Transactions", icon: ArrowLeftRight },
 ];
 
