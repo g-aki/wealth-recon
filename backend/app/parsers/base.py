@@ -67,6 +67,40 @@ def _auto_detect_platform(file_path: Path) -> Optional[str]:
     return None
 
 
+def _has_records(parsed: ParsedStatement) -> bool:
+    return bool(
+        parsed.holdings
+        or parsed.transactions
+        or parsed.fund_ledger
+        or parsed.us_lots
+        or parsed.bank_transactions
+    )
+
+
+def detect_actual_parser(
+    file_path: Path, exclude_platform: Optional[str] = None
+) -> Optional[tuple[BasePlatformParser, ParsedStatement]]:
+    """Probe registered parsers by filename & content (ignoring parent folder) to identify actual file type."""
+    ext = file_path.suffix.lower()
+    guessed = _auto_detect_platform(file_path)
+    ordered = list(_PARSERS)
+    if guessed:
+        ordered.sort(key=lambda p: 0 if p.platform_name == guessed else 1)
+
+    for parser in ordered:
+        if exclude_platform and parser.platform_name == exclude_platform:
+            continue
+        if ext not in parser.supported_extensions:
+            continue
+        try:
+            parsed = parser.parse(file_path)
+            if _has_records(parsed):
+                return parser, parsed
+        except Exception:
+            continue
+    return None
+
+
 def resolve_parser(file_path: Path) -> Optional[BasePlatformParser]:
     for parser in _PARSERS:
         if parser.can_parse(file_path):

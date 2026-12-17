@@ -274,7 +274,7 @@ export default function UserPortfolioModal({
                   {uploadResults.map((r, i) => (
                     <div
                       key={i}
-                      className="flex items-center justify-between gap-2 text-xs border-b border-slate-800/60 pb-1 last:border-0 last:pb-0"
+                      className="flex flex-wrap items-start justify-between gap-2 text-xs border-b border-slate-800/60 pb-1.5 last:border-0 last:pb-0"
                     >
                       <span className="truncate font-medium text-slate-200">{r.filename}</span>
                       {r.status === "imported" ? (
@@ -286,7 +286,7 @@ export default function UserPortfolioModal({
                       ) : r.status === "skipped_duplicate" ? (
                         <span className="text-amber-300 shrink-0">Duplicate (already imported)</span>
                       ) : (
-                        <span className="text-rose-400 shrink-0">{r.error || r.status}</span>
+                        <span className="text-rose-400 break-words">{r.error || r.status}</span>
                       )}
                     </div>
                   ))}

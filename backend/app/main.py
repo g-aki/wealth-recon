@@ -21,6 +21,7 @@ from app.compare import (
 )
 from app.db import get_connection, init_db
 from app.ingest import DATA_DIR, ingest_directory
+from app.parsers.base import detect_actual_parser, resolve_parser
 
 app = FastAPI(title="Wealth Recon API", version="0.2.0")
 
@@ -166,8 +167,44 @@ async def upload_user_statements(
         saved_paths.append(target)
 
     ingest_results = []
+    is_explicit_platform = platform.strip().lower() != "auto"
     for p in saved_paths:
         try:
+            if is_explicit_platform:
+                expected_parser = resolve_parser(p)
+                expected_count = 0
+                if expected_parser is not None:
+                    try:
+                        ep = expected_parser.parse(p)
+                        expected_count = (
+                            len(ep.holdings)
+                            + len(ep.transactions)
+                            + len(ep.fund_ledger)
+                            + len(ep.us_lots)
+                            + len(ep.bank_transactions)
+                        )
+                    except Exception:
+                        expected_count = 0
+                if expected_parser is None or expected_count == 0:
+                    detected = detect_actual_parser(
+                        p, exclude_platform=expected_parser.platform_name if expected_parser else None
+                    )
+                    if detected is not None:
+                        actual_parser, actual_parsed = detected
+                        p.unlink(missing_ok=True)
+                        ingest_results.append({
+                            "filename": p.name,
+                            "status": "error",
+                            "error": (
+                                f"Incorrect file type selected: you chose '{platform}', but this file is "
+                                f"'{actual_parser.platform_name}' ({actual_parsed.statement_type}). "
+                                f"Please upload under '{actual_parser.platform_name}' or choose 'Auto-detect by Parser'."
+                            ),
+                            "selected_platform": platform,
+                            "detected_platform": actual_parser.platform_name,
+                            "detected_statement_type": actual_parsed.statement_type,
+                        })
+                        continue
             res = ingest_directory(explicit_files=[p], user_id=user_id)
             ingest_results.extend(res)
         except Exception as exc:
