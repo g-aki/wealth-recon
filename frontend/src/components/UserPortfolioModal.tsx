@@ -20,6 +20,9 @@ interface UploadResultItem {
   holdings_count?: number;
   transactions_count?: number;
   fund_ledger_count?: number;
+  us_lots_count?: number;
+  bank_tx_count?: number;
+  epf_count?: number;
   rows_parsed?: number;
   error?: string;
 }
@@ -281,8 +284,15 @@ export default function UserPortfolioModal({
                       {r.status === "imported" ? (
                         <span className="inline-flex items-center gap-1 text-emerald-400 shrink-0">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {r.statement_type} ({r.holdings_count ?? 0}H / {r.transactions_count ?? 0}T /{" "}
-                          {r.fund_ledger_count ?? 0}L)
+                          {r.statement_type} (
+                          {r.epf_count
+                            ? `${r.epf_count} EPF`
+                            : r.bank_tx_count
+                            ? `${r.bank_tx_count} Bank`
+                            : r.us_lots_count
+                            ? `${r.us_lots_count} US Lots`
+                            : `${r.holdings_count ?? 0}H / ${r.transactions_count ?? 0}T / ${r.fund_ledger_count ?? 0}L`}
+                          )
                         </span>
                       ) : r.status === "skipped_duplicate" ? (
                         <span className="text-amber-300 shrink-0">Duplicate (already imported)</span>

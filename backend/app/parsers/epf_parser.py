@@ -90,31 +90,42 @@ def _classify_epf_tx(particulars: str, tx_type_hint: str = "", is_withdrawal: bo
 
 def _extract_meta_from_text(text: str, file_path: Path) -> Tuple[Optional[str], str, str, Optional[str]]:
     uan = None
-    m_uan = re.search(r"\bUAN\s*[:\-]?\s*(\d{12})\b", text, re.I)
+    m_uan = re.search(r"\bUAN\b\s*[:\-]?\s*(\d{12})\b", text, re.I)
     if m_uan:
         uan = m_uan.group(1)
 
     member_id = "UNKNOWN_MEMBER"
-    m_mem = re.search(r"(?:Member\s*Id|Member\s*ID)\s*[:\-]?\s*([A-Z0-9/\-]{6,30})", text, re.I)
+    m_mem = re.search(r"(?:Member\s*Id(?:/Name)?|Member\s*ID)\s*[:\-]?\s*([A-Z0-9/\-]{6,30})", text, re.I)
     if m_mem:
-        member_id = _clean(m_mem.group(1))
+        member_id = _clean(m_mem.group(1)).split()[0]
     else:
-        m_mem2 = re.search(r"\b([A-Z]{2,5}/[A-Z]{3}/\d{5,8}/\d{3}/\d{5,8}|[A-Z]{5}\d{10,18})\b", text)
+        m_mem2 = re.search(r"\b([A-Z]{2,5}/[A-Z]{3}/\d{5,8}/\d{3}/\d{5,8}|[A-Z]{5}\d{10,20})\b", text)
         if m_mem2:
             member_id = m_mem2.group(1)
 
     company = "EPF Establishment"
-    m_comp = re.search(
-        r"(?:Establishment\s*Name|Est\.?\s*Name|Company\s*Name|Employer)\s*[:\-]?\s*([^\n\r]+)",
+    # First check for "<EST_ID> / <COMPANY NAME>" pattern (handles wrapped lines around "Establishment ID/Name")
+    m_est_line = re.search(
+        r"\b[A-Z]{2,5}[A-Z0-9]{8,16}\s*/\s*([A-Z][A-Z0-9 &.,()\-]{3,})\n(?:[^\n]*Establishment[^\n]*\n)?([A-Z0-9 &.,()\-]{2,30})?",
         text,
-        re.I,
     )
-    if m_comp:
-        company = re.sub(r"\s+(?:Establishment|Est\.?\s*Id|Member\s*Id|UAN).*$", "", _clean(m_comp.group(1)), flags=re.I)
-    elif member_id != "UNKNOWN_MEMBER":
-        company = f"Employer ({member_id})"
+    if m_est_line:
+        part1 = _clean(m_est_line.group(1))
+        part2 = _clean(m_est_line.group(2)) if m_est_line.group(2) and "MEMBER" not in m_est_line.group(2).upper() else ""
+        company = f"{part1} {part2}".strip()
     else:
-        company = file_path.stem
+        m_comp = re.search(
+            r"(?:Establishment\s*ID/Name|Establishment\s*Name|Est\.?\s*Name|Company\s*Name|Employer)\s*[:\-]?\s*([^\n\r]+)",
+            text,
+            re.I,
+        )
+        if m_comp:
+            raw_comp = re.sub(r"^[A-Z0-9]{10,20}\s*/\s*", "", _clean(m_comp.group(1)))
+            company = re.sub(r"\s+(?:Establishment|Est\.?\s*Id|Member\s*Id|UAN).*$", "", raw_comp, flags=re.I)
+        elif member_id != "UNKNOWN_MEMBER":
+            company = f"Employer ({member_id})"
+        else:
+            company = file_path.stem
 
     fy_hint = None
     m_fy = re.search(r"(?:Financial\s*Year|FY)\s*[:\-]?\s*(\d{4}\s*[-/]\s*\d{2,4})", text, re.I)
@@ -169,46 +180,74 @@ class EpfPassbookParser(BasePlatformParser):
                         continue
                     hdr_idx: Optional[int] = None
                     col_map: Dict[str, int] = {}
-                    for ri, row in enumerate(tbl[:4]):
-                        cells = [_clean(c).lower() for c in row]
-                        joined = " ".join(cells)
+                    for ri in range(min(6, len(tbl))):
+                        row_cells = [_clean(c).lower() for c in tbl[ri]]
+                        # Also combine with next row if it's a 2-row merged EPFO header
+                        next_cells = [_clean(c).lower() for c in tbl[ri + 1]] if ri + 1 < len(tbl) else []
+                        combined = [
+                            f"{row_cells[ci]} {next_cells[ci] if ci < len(next_cells) else ''}".strip()
+                            for ci in range(max(len(row_cells), len(next_cells)))
+                        ]
+                        joined = " ".join(combined)
                         if ("particular" in joined or "description" in joined) and (
-                            "employee" in joined or "ee" in joined or "deposit" in joined
-                        ):
-                            hdr_idx = ri
-                            for ci, c in enumerate(cells):
-                                if "wage" in c and "month" in c:
-                                    col_map["wage_month"] = ci
-                                elif ("date" in c or "txn" in c) and "date" not in col_map:
-                                    col_map["date"] = ci
-                                elif ("particular" in c or "description" in c) and "particulars" not in col_map:
-                                    col_map["particulars"] = ci
-                                elif ("type" in c or "cr/dr" in c) and "tx_hint" not in col_map:
-                                    col_map["tx_hint"] = ci
-                                elif ("employee" in c or c.startswith("ee")) and "withdraw" not in c and "ee_dep" not in col_map:
-                                    col_map["ee_dep"] = ci
-                                elif ("employer" in c or c.startswith("er")) and "withdraw" not in c and "er_dep" not in col_map:
-                                    col_map["er_dep"] = ci
-                                elif ("pension" in c or "eps" in c) and "eps" not in col_map:
-                                    col_map["eps"] = ci
-                                elif "withdraw" in c and ("ee" in c or "employee" in c):
-                                    col_map["ee_wdl"] = ci
-                                elif "withdraw" in c and ("er" in c or "employer" in c):
-                                    col_map["er_wdl"] = ci
-                            break
+                            "employee" in joined or re.search(r"\bee\b", joined) or "deposit" in joined
+                        ) and re.search(r"\b(wage|date|type)\b", joined):
+                            tmp_map: Dict[str, int] = {}
+                            has_pension_word = "pension" in joined
+                            for ci, c in enumerate(combined):
+                                if "wage" in c and "month" in c and "wage_month" not in tmp_map:
+                                    tmp_map["wage_month"] = ci
+                                elif re.search(r"\b(date|txn)\b", c) and "date" not in tmp_map:
+                                    tmp_map["date"] = ci
+                                elif re.search(r"\b(type|cr/dr)\b", c) and "tx_hint" not in tmp_map:
+                                    tmp_map["tx_hint"] = ci
+                                elif ("particular" in c or "description" in c) and "particulars" not in tmp_map:
+                                    tmp_map["particulars"] = ci
+                                elif "withdraw" in c and ("ee" in c or "employee" in c) and "ee_wdl" not in tmp_map:
+                                    tmp_map["ee_wdl"] = ci
+                                elif "withdraw" in c and ("er" in c or "employer" in c) and "er_wdl" not in tmp_map:
+                                    tmp_map["er_wdl"] = ci
+                                elif ("employee" in c or c.startswith("ee")) and "balance" not in c and "ee_dep" not in tmp_map:
+                                    tmp_map["ee_dep"] = ci
+                                elif ("employer" in c or c.startswith("er")) and "balance" not in c and "er_dep" not in tmp_map:
+                                    tmp_map["er_dep"] = ci
+                                elif (
+                                    ("pension" in c if has_pension_word else re.search(r"\beps\b", c))
+                                    and "balance" not in c
+                                    and "wages" not in c
+                                    and "eps" not in tmp_map
+                                ):
+                                    tmp_map["eps"] = ci
+
+                            if "particulars" in tmp_map and ("ee_dep" in tmp_map or "er_dep" in tmp_map):
+                                col_map = tmp_map
+                                next_joined = " ".join(next_cells)
+                                hdr_idx = ri + 1 if any(k in next_joined for k in ("employee", "employer", "pension", "date")) else ri
+                                break
 
                     if hdr_idx is None or "particulars" not in col_map:
                         continue
 
                     for row in tbl[hdr_idx + 1 :]:
                         cells = [_clean(c) for c in row]
+                        c0 = cells[0] if cells else ""
                         part = cells[col_map["particulars"]] if col_map["particulars"] < len(cells) else ""
-                        if not part or "TOTAL" in part.upper() or "CLOSING" in part.upper():
+                        # Handle summary/interest rows like "Int. Updated upto 31/03/2017" in col 0
+                        if not part and c0:
+                            part = c0
+                        if not part:
                             continue
+                        u_part = part.upper()
+                        if any(skip in u_part for skip in ("TOTAL CONTRIBUTION", "TOTAL TRANSFER", "TOTAL WITHDRAWAL", "CLOSING BALANCE", "OB INT")):
+                            continue
+
                         dt = _parse_date(cells[col_map["date"]]) if "date" in col_map and col_map["date"] < len(cells) else None
+                        if not dt:
+                            m_dt = re.search(r"(\d{2}[/-]\d{2}[/-]\d{4})", part)
+                            if m_dt:
+                                dt = _parse_date(m_dt.group(1))
                         wage_m = cells[col_map["wage_month"]] if "wage_month" in col_map and col_map["wage_month"] < len(cells) else ""
                         if not dt and wage_m:
-                            # Parse wage month like "Apr-2024" -> 2024-04-01
                             for fmt in ("%b-%Y", "%b %Y", "%m-%Y", "%Y-%m"):
                                 try:
                                     dt = datetime.strptime(wage_m, fmt).date().replace(day=1).isoformat()
@@ -225,7 +264,6 @@ class EpfPassbookParser(BasePlatformParser):
                         ee_wdl = _dec(cells[col_map["ee_wdl"]]) if "ee_wdl" in col_map and col_map["ee_wdl"] < len(cells) else Decimal("0.00")
                         er_wdl = _dec(cells[col_map["er_wdl"]]) if "er_wdl" in col_map and col_map["er_wdl"] < len(cells) else Decimal("0.00")
 
-                        # Some EPFO tables put withdrawals as negative or with DR type in the same EE/ER columns
                         tx_type = _classify_epf_tx(part, hint, is_withdrawal=(ee_wdl > 0 or er_wdl > 0))
                         if tx_type in ("OPENING", "CLOSING"):
                             continue
@@ -242,7 +280,7 @@ class EpfPassbookParser(BasePlatformParser):
                                 "member_id": member_id,
                                 "company_name": company,
                                 "financial_year": fy_hint or _fy_from_date(dt),
-                                "wage_month": wage_m or None,
+                                "wage_month": wage_m if wage_m != part else None,
                                 "transaction_date": dt,
                                 "particulars": part,
                                 "tx_type": tx_type,
