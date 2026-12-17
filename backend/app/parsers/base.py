@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 
 
@@ -65,7 +66,9 @@ def _auto_detect_platform(file_path: Path) -> Optional[str]:
         return "US Stocks"
     if any(k in name for k in ("hdfc", "idfc", "sbi_", "sbi-", "icici", "axis", "kotak", "bank")):
         return "Bank"
-    if any(k in name for k in ("epf", "epfo", "passbook", "uan")):
+    if any(k in name for k in ("epf", "epfo", "passbook", "uan")) or (
+        ext == ".pdf" and re.match(r"^[a-z]{5}\d{10,20}", name)
+    ):
         return "EPF"
     return None
 
@@ -124,13 +127,7 @@ def resolve_parser(file_path: Path) -> Optional[BasePlatformParser]:
             continue
         try:
             parsed = parser.parse(file_path)
-            if (
-                parsed.holdings
-                or parsed.transactions
-                or parsed.fund_ledger
-                or parsed.us_lots
-                or parsed.bank_transactions
-            ):
+            if _has_records(parsed):
                 return parser
         except Exception:
             continue

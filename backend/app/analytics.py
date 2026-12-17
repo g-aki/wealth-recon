@@ -702,6 +702,16 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 "by_company": [],
                 "by_fy": [],
                 "entries": [],
+                "transfer_audit": {
+                    "transfers": [],
+                    "matched_count": 0,
+                    "mismatch_count": 0,
+                    "missing_source_count": 0,
+                    "missing_dest_count": 0,
+                    "matched_amount": 0.0,
+                    "unpaired_amount": 0.0,
+                    "missing_fys": [],
+                },
             }
 
         # Deduplicate overlapping passbook uploads by natural entry key
@@ -738,6 +748,46 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                     "er_withdrawal": float(Decimal(str(r["er_withdrawal"]))),
                 }
             )
+
+        # Pre-scan TRANSFER_IN entries to identify Old Member IDs (used to pair outgoing Claims / Para 43 transfers)
+        transfer_in_groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        transfer_in_from_mids: set[str] = set()
+        member_company_map: Dict[str, str] = {}
+
+        for e in entries:
+            member_company_map.setdefault(e["member_id"], e["company_name"])
+            if e["tx_type"] == "TRANSFER_IN":
+                m_old = re.search(r"Old\s*Member\s*Id[-\s]*:\s*([A-Z0-9/\-]+)", e["particulars"], re.I)
+                from_mid = m_old.group(1).strip() if m_old else "UNKNOWN"
+                to_mid = e["member_id"]
+                transfer_in_from_mids.add(from_mid)
+                grp = transfer_in_groups.setdefault(
+                    (from_mid, to_mid),
+                    {
+                        "from_member_id": from_mid,
+                        "to_member_id": to_mid,
+                        "to_company": e["company_name"],
+                        "transfer_in_principal": 0.0,
+                        "transfer_in_interest": 0.0,
+                        "transfer_in_total": 0.0,
+                        "transfer_in_dates": [],
+                    },
+                )
+                amt = e["ee_deposit"] + e["er_deposit"]
+                if "INTEREST" in e["particulars"].upper():
+                    grp["transfer_in_interest"] += amt
+                else:
+                    grp["transfer_in_principal"] += amt
+                grp["transfer_in_total"] += amt
+                if e["transaction_date"] not in grp["transfer_in_dates"]:
+                    grp["transfer_in_dates"].append(e["transaction_date"])
+
+        # Reclassify Para 43(1)(i) or paired Claim entries as TRANSFER_OUT
+        for e in entries:
+            if e["tx_type"] == "WITHDRAWAL":
+                u_part = e["particulars"].upper()
+                if "PARA 43" in u_part or ("CLAIM" in u_part and e["member_id"] in transfer_in_from_mids):
+                    e["tx_type"] = "TRANSFER_OUT"
 
         by_company: Dict[str, Dict[str, Any]] = {}
         by_fy: Dict[str, Dict[str, Any]] = {}
@@ -833,7 +883,7 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
         companies_list: List[Dict[str, Any]] = []
         for c in by_company.values():
             cb = round(c["closing_balance"], 2)
-            if c["transfers_out"] > 0 and cb <= 1.0:
+            if (c["transfers_out"] > 0 and cb <= 1.0) or c["member_id"] in transfer_in_from_mids:
                 status = "TRANSFERRED"
             elif c["withdrawals"] > 0 and cb <= 1.0:
                 status = "SETTLED"
@@ -878,7 +928,134 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 }
             )
 
-        net_epf_balance = round(sum(c["closing_balance"] for c in companies_list), 2)
+        # Build Transfer Reconciliation Audit & FY Coverage Check
+        outgoing_by_mid: Dict[str, Dict[str, Any]] = {}
+        for e in entries:
+            if e["tx_type"] == "TRANSFER_OUT":
+                mid = e["member_id"]
+                out_row = outgoing_by_mid.setdefault(
+                    mid,
+                    {
+                        "member_id": mid,
+                        "company_name": e["company_name"],
+                        "amount": 0.0,
+                        "dates": [],
+                    },
+                )
+                out_row["amount"] += e["ee_withdrawal"] + e["er_withdrawal"]
+                if e["transaction_date"] not in out_row["dates"]:
+                    out_row["dates"].append(e["transaction_date"])
+
+        transfers_audit_list: List[Dict[str, Any]] = []
+        matched_out_mids: set[str] = set()
+        for (from_mid, to_mid), grp in transfer_in_groups.items():
+            out_info = outgoing_by_mid.get(from_mid)
+            tr_in_total = round(grp["transfer_in_total"], 2)
+            tr_out_amt = round(out_info["amount"], 2) if out_info else 0.0
+            source_corpus = (
+                round(by_company[from_mid]["closing_balance"], 2)
+                if (not out_info and from_mid in by_company)
+                else 0.0
+            )
+
+            if out_info:
+                diff = round(tr_out_amt - tr_in_total, 2)
+                matched_out_mids.add(from_mid)
+                if abs(diff) <= 1.0:
+                    status = "MATCHED"
+                    note = "Transfer out matches transfer in (principal + interest) to the rupee."
+                else:
+                    status = "MISMATCH"
+                    note = f"Transfer out ({tr_out_amt:,.2f}) differs from transfer in ({tr_in_total:,.2f})."
+            else:
+                if from_mid in member_company_map:
+                    last_fy = sorted(by_company[from_mid]["fys_set"])[-1] if by_company.get(from_mid, {}).get("fys_set") else "earlier FY"
+                    diff = round(source_corpus - tr_in_total, 2)
+                    status = "MISSING_SOURCE"
+                    note = (
+                        f"Passbook uploaded through {last_fy} (₹{source_corpus:,.2f} verified), "
+                        f"missing transfer-out entry (₹{abs(diff):,.2f} gap, likely FY interest before transfer)."
+                    )
+                else:
+                    diff = round(0.0 - tr_in_total, 2)
+                    status = "MISSING_SOURCE"
+                    note = f"Sending employer passbook ({from_mid}) not uploaded yet."
+
+            transfers_audit_list.append(
+                {
+                    "from_member_id": from_mid,
+                    "from_company": member_company_map.get(from_mid, "Missing Passbook"),
+                    "to_member_id": to_mid,
+                    "to_company": grp["to_company"],
+                    "transfer_out_amount": tr_out_amt,
+                    "source_corpus_amount": source_corpus,
+                    "transfer_out_date": out_info["dates"][0] if out_info and out_info["dates"] else None,
+                    "transfer_in_principal": round(grp["transfer_in_principal"], 2),
+                    "transfer_in_interest": round(grp["transfer_in_interest"], 2),
+                    "transfer_in_total": tr_in_total,
+                    "transfer_in_dates": sorted(grp["transfer_in_dates"]),
+                    "diff": diff,
+                    "status": status,
+                    "note": note,
+                }
+            )
+
+        for from_mid, out_info in outgoing_by_mid.items():
+            if from_mid not in matched_out_mids:
+                tr_out_amt = round(out_info["amount"], 2)
+                transfers_audit_list.append(
+                    {
+                        "from_member_id": from_mid,
+                        "from_company": out_info["company_name"],
+                        "to_member_id": "UNKNOWN",
+                        "to_company": "Missing Receiving Passbook",
+                        "transfer_out_amount": tr_out_amt,
+                        "source_corpus_amount": 0.0,
+                        "transfer_out_date": out_info["dates"][0] if out_info["dates"] else None,
+                        "transfer_in_principal": 0.0,
+                        "transfer_in_interest": 0.0,
+                        "transfer_in_total": 0.0,
+                        "transfer_in_dates": [],
+                        "diff": tr_out_amt,
+                        "status": "MISSING_DESTINATION",
+                        "note": "Receiving employer passbook for this transfer out is not uploaded yet.",
+                    }
+                )
+
+        # Check for missing FYs between earliest and latest FY per employer
+        missing_fys: List[Dict[str, str]] = []
+        for c in companies_list:
+            years = []
+            for fy_str in c["fys_covered"]:
+                m_yr = re.search(r"(\d{4})", fy_str)
+                if m_yr:
+                    years.append(int(m_yr.group(1)))
+            if len(years) >= 2:
+                y_min, y_max = min(years), max(years)
+                y_set = set(years)
+                for y in range(y_min, y_max + 1):
+                    if y not in y_set:
+                        missing_fys.append(
+                            {
+                                "member_id": c["member_id"],
+                                "company_name": c["company_name"],
+                                "expected_fy": f"FY {y}-{(y + 1) % 100:02d}",
+                            }
+                        )
+
+        matched_count = sum(1 for t in transfers_audit_list if t["status"] == "MATCHED")
+        mismatch_count = sum(1 for t in transfers_audit_list if t["status"] == "MISMATCH")
+        missing_source_count = sum(1 for t in transfers_audit_list if t["status"] == "MISSING_SOURCE")
+        missing_dest_count = sum(1 for t in transfers_audit_list if t["status"] == "MISSING_DESTINATION")
+        matched_amount = round(sum(t["transfer_in_total"] for t in transfers_audit_list if t["status"] == "MATCHED"), 2)
+        unpaired_amount = round(
+            sum(abs(t["diff"]) for t in transfers_audit_list if t["status"] != "MATCHED"), 2
+        )
+
+        # Exclude pre-transfer balances of accounts already marked TRANSFERRED via a downstream TRANSFER_IN
+        net_epf_balance = round(
+            sum(c["closing_balance"] for c in companies_list if c["status"] != "TRANSFERRED"), 2
+        )
         return {
             "has_epf": True,
             "summary": {
@@ -890,13 +1067,23 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 "total_withdrawals": round(tot_wdl, 2),
                 "total_transfers_in": round(tot_tr_in, 2),
                 "total_transfers_out": round(tot_tr_out, 2),
-                "unmatched_transfer_gap": round(tot_tr_out - tot_tr_in, 2),
+                "unmatched_transfer_gap": round(sum(t["diff"] for t in transfers_audit_list), 2),
                 "companies_count": len(companies_list),
                 "entries_count": len(entries),
             },
             "by_company": companies_list,
             "by_fy": fy_list,
             "entries": list(reversed(entries)),
+            "transfer_audit": {
+                "transfers": transfers_audit_list,
+                "matched_count": matched_count,
+                "mismatch_count": mismatch_count,
+                "missing_source_count": missing_source_count,
+                "missing_dest_count": missing_dest_count,
+                "matched_amount": matched_amount,
+                "unpaired_amount": unpaired_amount,
+                "missing_fys": missing_fys,
+            },
         }
     finally:
         conn.close()

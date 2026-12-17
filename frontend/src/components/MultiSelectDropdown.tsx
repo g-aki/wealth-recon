@@ -66,11 +66,13 @@ export default function MultiSelectDropdown({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white hover:border-slate-500 focus:border-sky-500 focus:outline-none"
+        className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white hover:border-slate-500 focus:border-sky-500 focus:outline-none"
       >
-        <span className="text-slate-400">{label}:</span>
-        <span className="font-medium text-sky-300">{summaryLabel}</span>
-        <ChevronDown className="h-4 w-4 text-slate-400" />
+        <span className="shrink-0 text-slate-400">{label}:</span>
+        <span className="max-w-[12rem] truncate font-medium text-sky-300" title={summaryLabel}>
+          {summaryLabel}
+        </span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
       </button>
 
       {open && (

@@ -75,7 +75,7 @@ def _classify_epf_tx(particulars: str, tx_type_hint: str = "", is_withdrawal: bo
         return "CLOSING"
     if "TRANSFER IN" in u or "TRRN" in u and "IN" in u or "VDR" in u or "TRF IN" in u or "TRANSFER-IN" in u:
         return "TRANSFER_IN"
-    if "TRANSFER OUT" in u or "TRANSFER TO" in u or "TRF OUT" in u or "TRANSFER-OUT" in u or "FORM 13" in u:
+    if "TRANSFER OUT" in u or "TRANSFER TO" in u or "TRF OUT" in u or "TRANSFER-OUT" in u or "FORM 13" in u or "PARA 43" in u:
         return "TRANSFER_OUT"
     if any(k in u for k in ("INT.", "INTEREST", "INT UPDATED", "INT CREDITED")):
         return "INTEREST"
@@ -89,6 +89,7 @@ def _classify_epf_tx(particulars: str, tx_type_hint: str = "", is_withdrawal: bo
 
 
 def _extract_meta_from_text(text: str, file_path: Path) -> Tuple[Optional[str], str, str, Optional[str]]:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     uan = None
     m_uan = re.search(r"\bUAN\b\s*[:\-]?\s*(\d{12})\b", text, re.I)
     if m_uan:
@@ -182,16 +183,28 @@ class EpfPassbookParser(BasePlatformParser):
                     col_map: Dict[str, int] = {}
                     for ri in range(min(6, len(tbl))):
                         row_cells = [_clean(c).lower() for c in tbl[ri]]
-                        # Also combine with next row if it's a 2-row merged EPFO header
+                        # Also combine with next row if it's a 2-row merged EPFO header (propagating merged parent spans across empty cells)
                         next_cells = [_clean(c).lower() for c in tbl[ri + 1]] if ri + 1 < len(tbl) else []
+                        expanded_top: List[str] = []
+                        last_top = ""
+                        for ci in range(max(len(row_cells), len(next_cells))):
+                            cur = row_cells[ci] if ci < len(row_cells) else ""
+                            nxt = next_cells[ci] if ci < len(next_cells) else ""
+                            if cur:
+                                last_top = cur
+                                expanded_top.append(cur)
+                            elif nxt and last_top:
+                                expanded_top.append(last_top)
+                            else:
+                                expanded_top.append("")
                         combined = [
-                            f"{row_cells[ci]} {next_cells[ci] if ci < len(next_cells) else ''}".strip()
-                            for ci in range(max(len(row_cells), len(next_cells)))
+                            f"{expanded_top[ci]} {next_cells[ci] if ci < len(next_cells) else ''}".strip()
+                            for ci in range(len(expanded_top))
                         ]
                         joined = " ".join(combined)
                         if ("particular" in joined or "description" in joined) and (
                             "employee" in joined or re.search(r"\bee\b", joined) or "deposit" in joined
-                        ) and re.search(r"\b(wage|date|type)\b", joined):
+                        ) and (re.search(r"\b(wage|date|type)\b", joined) or "deposit" in joined):
                             tmp_map: Dict[str, int] = {}
                             has_pension_word = "pension" in joined
                             for ci, c in enumerate(combined):
@@ -238,7 +251,7 @@ class EpfPassbookParser(BasePlatformParser):
                         if not part:
                             continue
                         u_part = part.upper()
-                        if any(skip in u_part for skip in ("TOTAL CONTRIBUTION", "TOTAL TRANSFER", "TOTAL WITHDRAWAL", "CLOSING BALANCE", "OB INT")):
+                        if any(skip in u_part for skip in ("TOTAL CONTRIBUTION", "TOTAL TRANSFER", "TOTAL WITHDRAWAL", "CLOSING BALANCE", "OB INT", "GRAND TOTAL")):
                             continue
 
                         dt = _parse_date(cells[col_map["date"]]) if "date" in col_map and col_map["date"] < len(cells) else None
@@ -254,6 +267,12 @@ class EpfPassbookParser(BasePlatformParser):
                                     break
                                 except ValueError:
                                     continue
+                        if not dt:
+                            m_mmyyyy = re.search(r"\b(0[1-9]|1[0-2])(19\d{2}|20\d{2})\b", part)
+                            if m_mmyyyy:
+                                dt = f"{m_mmyyyy.group(2)}-{m_mmyyyy.group(1)}-01"
+                                if not wage_m:
+                                    wage_m = f"{m_mmyyyy.group(1)}-{m_mmyyyy.group(2)}"
                         if not dt:
                             continue
 

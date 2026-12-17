@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Building2, Landmark, Search, Upload } from "lucide-react";
+import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Landmark, Search, Upload } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -25,6 +25,7 @@ interface EpfPageProps {
 
 export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
   const [chartView, setChartView] = useState<"fy" | "company" | "overall">("fy");
+  const [chartCompanyFilter, setChartCompanyFilter] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [companyFilter, setCompanyFilter] = useState<string[]>([]);
   const [fyFilter, setFyFilter] = useState<string[]>([]);
@@ -34,6 +35,54 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
     const vals = Array.from(new Set((data?.entries ?? []).map((e) => e.company_name))).sort();
     return vals.map((v) => ({ value: v, label: v }));
   }, [data]);
+
+  const { chartByFy, chartByCompany, chartOverall } = useMemo(() => {
+    const entries = (data?.entries ?? []).filter(
+      (e) => chartCompanyFilter.length === 0 || chartCompanyFilter.includes(e.company_name),
+    );
+    const fyMap = new Map<string, { financial_year: string; ee_contrib: number; er_contrib: number; interest: number }>();
+    const compMap = new Map<string, { company_name: string; ee_contrib: number; er_contrib: number; interest: number }>();
+    let ee = 0;
+    let er = 0;
+    let interest = 0;
+    let eps = 0;
+
+    for (const e of entries) {
+      const fy = e.financial_year || "Unknown";
+      let fyRow = fyMap.get(fy);
+      if (!fyRow) {
+        fyRow = { financial_year: fy, ee_contrib: 0, er_contrib: 0, interest: 0 };
+        fyMap.set(fy, fyRow);
+      }
+
+      let compRow = compMap.get(e.company_name);
+      if (!compRow) {
+        compRow = { company_name: e.company_name, ee_contrib: 0, er_contrib: 0, interest: 0 };
+        compMap.set(e.company_name, compRow);
+      }
+
+      if (e.tx_type === "CONTRIBUTION") {
+        fyRow.ee_contrib += e.ee_deposit;
+        fyRow.er_contrib += e.er_deposit;
+        compRow.ee_contrib += e.ee_deposit;
+        compRow.er_contrib += e.er_deposit;
+        ee += e.ee_deposit;
+        er += e.er_deposit;
+      } else if (e.tx_type === "INTEREST") {
+        const amt = e.ee_deposit + e.er_deposit;
+        fyRow.interest += amt;
+        compRow.interest += amt;
+        interest += amt;
+      }
+      eps += e.eps_contribution;
+    }
+
+    return {
+      chartByFy: Array.from(fyMap.values()).sort((a, b) => a.financial_year.localeCompare(b.financial_year)),
+      chartByCompany: Array.from(compMap.values()),
+      chartOverall: { ee, er, interest, eps },
+    };
+  }, [data, chartCompanyFilter]);
 
   const fyOptions = useMemo(() => {
     const vals = Array.from(new Set((data?.entries ?? []).map((e) => e.financial_year))).sort();
@@ -125,8 +174,8 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
           <span>
             Unpaired EPF transfer gap of <strong>{fmtINR(Math.abs(s.unmatched_transfer_gap))}</strong> detected
-            (Transfer Out: {fmtINR(s.total_transfers_out)} vs Transfer In: {fmtINR(s.total_transfers_in)}). Upload
-            the receiving/sending employer&apos;s passbook for the transfer year to reconcile completely.
+            (Transfer Out: {fmtINR(s.total_transfers_out)} vs Transfer In: {fmtINR(s.total_transfers_in)}). Check
+            the Transfer Reconciliation Audit below for which older employer passbooks are missing.
           </span>
         </div>
       )}
@@ -140,31 +189,39 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
               Visualize Employee Share, Employer Share, and Interest across Financial Years, Companies, or Overall
             </p>
           </div>
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
-            {[
-              { id: "fy", label: "By FY" },
-              { id: "company", label: "By Company" },
-              { id: "overall", label: "Overall" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setChartView(tab.id as typeof chartView)}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  chartView === tab.id
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            <div className="flex flex-wrap items-center gap-3">
+              <MultiSelectDropdown
+                label="Company"
+                options={companyOptions}
+                selected={chartCompanyFilter}
+                onChange={setChartCompanyFilter}
+              />
+              <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+                {[
+                  { id: "fy", label: "By FY" },
+                  { id: "company", label: "By Company" },
+                  { id: "overall", label: "Overall" },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setChartView(tab.id as typeof chartView)}
+                    className={`rounded-md px-3 py-1.5 font-medium transition ${
+                      chartView === tab.id
+                        ? "bg-sky-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
 
-        {chartView === "fy" && (
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.by_fy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
+          {chartView === "fy" && (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartByFy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="financial_year" stroke="#94a3b8" fontSize={12} />
                 <YAxis
@@ -190,7 +247,7 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={data.by_company.map((c) => ({
+                data={chartByCompany.map((c) => ({
                   ...c,
                   short_name:
                     c.company_name.length > 22 ? `${c.company_name.slice(0, 20)}…` : c.company_name,
@@ -220,9 +277,9 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
 
         {chartView === "overall" && (() => {
           const overallSlices = [
-            { name: "Employee Share (EE)", value: s.total_ee_contrib, color: "#10b981" },
-            { name: "Employer Share (ER)", value: s.total_er_contrib, color: "#38bdf8" },
-            { name: "Interest Earned", value: s.total_interest, color: "#a855f7" },
+            { name: "Employee Share (EE)", value: chartOverall.ee, color: "#10b981" },
+            { name: "Employer Share (ER)", value: chartOverall.er, color: "#38bdf8" },
+            { name: "Interest Earned", value: chartOverall.interest, color: "#a855f7" },
           ].filter((x) => x.value > 0);
           const overallTotal = overallSlices.reduce((acc, x) => acc + x.value, 0);
 
@@ -277,7 +334,7 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
                 })}
                 <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-950/40 px-4 py-2 text-xs text-slate-400">
                   <span>EPS Pension (Separate Pension Pool)</span>
-                  <span className="font-medium text-slate-200">{fmtINR(s.total_eps_pension)}</span>
+                  <span className="font-medium text-slate-200">{fmtINR(chartOverall.eps)}</span>
                 </div>
               </div>
             </div>
@@ -316,24 +373,24 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
           />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[920px] text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
-                <th className="pb-2.5 font-medium">Status</th>
-                <th className="pb-2.5 font-medium">Company / Member ID</th>
-                <th className="pb-2.5 font-medium">FYs</th>
-                <th className="pb-2.5 text-right font-medium">EE Contrib</th>
-                <th className="pb-2.5 text-right font-medium">ER Contrib</th>
-                <th className="pb-2.5 text-right font-medium">Interest</th>
-                <th className="pb-2.5 text-right font-medium">Trf In / Out</th>
-                <th className="pb-2.5 text-right font-medium">Withdrawals</th>
-                <th className="pb-2.5 text-right font-medium">Closing Bal</th>
+                <th className="pb-2.5 pr-3 font-medium whitespace-nowrap">Status</th>
+                <th className="pb-2.5 px-3 font-medium min-w-[220px]">Company / Member ID</th>
+                <th className="pb-2.5 px-3 font-medium whitespace-nowrap">FYs</th>
+                <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">EE Contrib</th>
+                <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">ER Contrib</th>
+                <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">Interest</th>
+                <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">Trf In / Out</th>
+                <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">Withdrawals</th>
+                <th className="pb-2.5 pl-3 text-right font-medium whitespace-nowrap">Closing Bal</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {data.by_company.map((c) => (
                 <tr key={c.member_id} className="hover:bg-slate-800/30">
-                  <td className="py-2.5 pr-3">
+                  <td className="py-2.5 pr-3 whitespace-nowrap">
                     <span
                       className={`rounded-md px-2 py-0.5 text-xs font-medium ${
                         c.status === "ACTIVE"
@@ -346,28 +403,189 @@ export default function EpfPage({ data, onOpenUpload }: EpfPageProps) {
                       {c.status}
                     </span>
                   </td>
-                  <td className="py-2.5 pr-4">
+                  <td className="py-2.5 px-3">
                     <div className="font-medium text-white">{c.company_name}</div>
                     <div className="text-xs text-slate-400">
                       {c.member_id}
                       {c.uan ? ` • UAN: ${c.uan}` : ""}
                     </div>
                   </td>
-                  <td className="py-2.5 pr-3 text-xs text-slate-300">{c.fys_covered.join(", ")}</td>
-                  <td className="py-2.5 text-right text-slate-200">{fmtINR(c.ee_contrib)}</td>
-                  <td className="py-2.5 text-right text-slate-200">{fmtINR(c.er_contrib)}</td>
-                  <td className="py-2.5 text-right text-sky-300">{fmtINR(c.interest)}</td>
-                  <td className="py-2.5 text-right text-xs text-slate-300">
-                    +{fmtINR(c.transfers_in)} / -{fmtINR(c.transfers_out)}
+                  <td className="py-2.5 px-3 text-xs text-slate-300 min-w-[170px] max-w-[230px]">
+                    <div className="flex flex-wrap gap-1">
+                      {c.fys_covered.map((fy) => (
+                        <span
+                          key={fy}
+                          className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[11px] text-slate-300 whitespace-nowrap"
+                        >
+                          {fy}
+                        </span>
+                      ))}
+                    </div>
                   </td>
-                  <td className="py-2.5 text-right text-amber-300">{fmtINR(c.withdrawals)}</td>
-                  <td className="py-2.5 text-right font-semibold text-white">{fmtINR(c.closing_balance)}</td>
+                  <td className="py-2.5 px-3 text-right text-slate-200 whitespace-nowrap">{fmtINR(c.ee_contrib)}</td>
+                  <td className="py-2.5 px-3 text-right text-slate-200 whitespace-nowrap">{fmtINR(c.er_contrib)}</td>
+                  <td className="py-2.5 px-3 text-right text-sky-300 whitespace-nowrap">{fmtINR(c.interest)}</td>
+                  <td className="py-2.5 px-3 text-right text-xs text-slate-300 whitespace-nowrap">
+                    <div>+{fmtINR(c.transfers_in)}</div>
+                    <div className="text-slate-400">-{fmtINR(c.transfers_out)}</div>
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-amber-300 whitespace-nowrap">{fmtINR(c.withdrawals)}</td>
+                  <td className="py-2.5 pl-3 text-right font-semibold text-white whitespace-nowrap">{fmtINR(c.closing_balance)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
+
+      {/* EPF Transfer Reconciliation & Data Completeness Audit */}
+      {data.transfer_audit && (
+        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                EPF Transfer Reconciliation &amp; Completeness Audit
+              </h2>
+              <p className="text-xs text-slate-400">
+                Verifies that every outgoing PF transfer matches incoming Principal + Interest in the receiving account
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {data.transfer_audit.matched_count} Matched ({fmtINR(data.transfer_audit.matched_amount)})
+              </span>
+              {data.transfer_audit.mismatch_count > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-rose-300">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {data.transfer_audit.mismatch_count} Mismatch
+                </span>
+              )}
+              {(data.transfer_audit.missing_source_count > 0 || data.transfer_audit.missing_dest_count > 0) && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {data.transfer_audit.missing_source_count + data.transfer_audit.missing_dest_count} Missing Passbook (
+                  {fmtINR(data.transfer_audit.unpaired_amount)})
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
+                  data.transfer_audit.missing_fys.length === 0
+                    ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                }`}
+              >
+                {data.transfer_audit.missing_fys.length === 0
+                  ? "FY Coverage: Complete (0 gaps)"
+                  : `${data.transfer_audit.missing_fys.length} Missing FY(s)`}
+              </span>
+            </div>
+          </div>
+
+          {data.transfer_audit.missing_fys.length > 0 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              <strong>Missing Financial Year Passbooks:</strong>{" "}
+              {data.transfer_audit.missing_fys
+                .map((m) => `${m.company_name} (${m.member_id}) — ${m.expected_fy}`)
+                .join("; ")}
+            </div>
+          )}
+
+          {data.transfer_audit.transfers.length === 0 ? (
+            <div className="text-xs text-slate-400">No inter-company EPF transfers recorded in uploaded passbooks.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-left text-sm">
+                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="pb-2.5 pr-3 font-medium whitespace-nowrap">Status</th>
+                    <th className="pb-2.5 px-3 font-medium">From Employer / Member ID</th>
+                    <th className="pb-2.5 px-2 text-center font-medium"></th>
+                    <th className="pb-2.5 px-3 font-medium">To Employer / Member ID</th>
+                    <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">Transfer Out</th>
+                    <th className="pb-2.5 px-3 text-right font-medium whitespace-nowrap">Transfer In (Prin + Int)</th>
+                    <th className="pb-2.5 pl-3 text-right font-medium whitespace-nowrap">Diff</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {data.transfer_audit.transfers.map((t, idx) => (
+                    <tr key={`${t.from_member_id}-${t.to_member_id}-${idx}`} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                            t.status === "MATCHED"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : t.status === "MISMATCH"
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-amber-500/15 text-amber-300"
+                          }`}
+                        >
+                          {t.status === "MATCHED"
+                            ? "MATCHED"
+                            : t.status === "MISMATCH"
+                            ? "MISMATCH"
+                            : t.status === "MISSING_SOURCE"
+                            ? "MISSING SOURCE"
+                            : "MISSING DEST"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium text-white">{t.from_company}</div>
+                        <div className="text-xs text-slate-400">
+                          {t.from_member_id}
+                          {t.transfer_out_date ? ` • ${t.transfer_out_date}` : ""}
+                        </div>
+                        {t.status !== "MATCHED" && (
+                          <div className="mt-0.5 text-[11px] text-amber-300/90">{t.note}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-center text-slate-500">
+                        <ArrowRight className="inline h-4 w-4" />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium text-white">{t.to_company}</div>
+                        <div className="text-xs text-slate-400">
+                          {t.to_member_id}
+                          {t.transfer_in_dates.length > 0 ? ` • ${t.transfer_in_dates.join(", ")}` : ""}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-200 whitespace-nowrap">
+                        {t.transfer_out_amount > 0 ? (
+                          fmtINR(t.transfer_out_amount)
+                        ) : (t.source_corpus_amount ?? 0) > 0 ? (
+                          <div>
+                            <div>{fmtINR(t.source_corpus_amount ?? 0)}</div>
+                            <div className="text-[11px] text-slate-400">pre-transfer corpus</div>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="font-medium text-sky-300">
+                          {t.transfer_in_total > 0 ? fmtINR(t.transfer_in_total) : "—"}
+                        </div>
+                        {t.transfer_in_interest > 0 && (
+                          <div className="text-[11px] text-slate-400">
+                            {fmtINR(t.transfer_in_principal)} + {fmtINR(t.transfer_in_interest)} int
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        className={`py-2.5 pl-3 text-right font-medium whitespace-nowrap ${
+                          Math.abs(t.diff) <= 1 ? "text-emerald-400" : "text-amber-300"
+                        }`}
+                      >
+                        {fmtINR(t.diff)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Year-Wise Consolidated Statement + Chart */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">

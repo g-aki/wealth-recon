@@ -626,6 +626,29 @@ export interface EpfEntry {
   er_withdrawal: number;
 }
 
+export interface EpfTransferAuditRow {
+  from_member_id: string;
+  from_company: string;
+  to_member_id: string;
+  to_company: string;
+  transfer_out_amount: number;
+  source_corpus_amount?: number;
+  transfer_out_date: string | null;
+  transfer_in_principal: number;
+  transfer_in_interest: number;
+  transfer_in_total: number;
+  transfer_in_dates: string[];
+  diff: number;
+  status: "MATCHED" | "MISMATCH" | "MISSING_SOURCE" | "MISSING_DESTINATION";
+  note: string;
+}
+
+export interface EpfMissingFy {
+  member_id: string;
+  company_name: string;
+  expected_fy: string;
+}
+
 export interface EpfSummaryData {
   has_epf: boolean;
   summary: {
@@ -644,6 +667,16 @@ export interface EpfSummaryData {
   by_company: EpfCompanySummary[];
   by_fy: EpfFyRow[];
   entries: EpfEntry[];
+  transfer_audit?: {
+    transfers: EpfTransferAuditRow[];
+    matched_count: number;
+    mismatch_count: number;
+    missing_source_count: number;
+    missing_dest_count: number;
+    matched_amount: number;
+    unpaired_amount: number;
+    missing_fys: EpfMissingFy[];
+  };
 }
 
 export const fmtNum = (val: number | string | null | undefined, digits = 2) => {
