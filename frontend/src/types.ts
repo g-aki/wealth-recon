@@ -351,6 +351,11 @@ export interface UsPosition {
   lots_count: number;
   st_value_usd: number;
   lt_value_usd: number;
+  avg_cost_inr?: number;
+  current_price_inr?: number;
+  cost_basis_inr?: number;
+  market_value_inr?: number;
+  gain_loss_inr?: number;
 }
 
 export interface UsLot {
@@ -375,6 +380,12 @@ export interface UsLot {
   gain_loss_pct: string | number | null;
   holding_period: string;
   currency: string;
+  acq_fx_rate?: number;
+  acq_fx_date?: string | null;
+  acq_fx_status?: string;
+  cost_basis_inr?: number;
+  market_value_inr?: number;
+  gain_loss_inr?: number;
 }
 
 export interface UsPortfolioData {
@@ -396,12 +407,27 @@ export interface UsPortfolioData {
     lt_pnl_usd: number;
     lt_pct: number;
     cutoff_date?: string;
+    total_invested_inr?: number;
+    current_value_inr?: number;
+    unrealized_pnl_inr?: number;
+    pnl_pct_inr?: number;
+    st_invested_inr?: number;
+    st_current_inr?: number;
+    lt_invested_inr?: number;
+    lt_current_inr?: number;
+    current_fx_rate?: number;
+    current_fx_date?: string | null;
+    current_fx_status?: string;
+    rate_type?: string;
   };
   by_asset_class: {
     asset_class: string;
     invested_usd: number;
     current_usd: number;
     pnl_usd: number;
+    invested_inr?: number;
+    current_inr?: number;
+    pnl_inr?: number;
     pct_of_portfolio: number;
     lots_count: number;
   }[];
@@ -410,6 +436,9 @@ export interface UsPortfolioData {
     invested_usd: number;
     current_usd: number;
     pnl_usd: number;
+    invested_inr?: number;
+    current_inr?: number;
+    pnl_inr?: number;
     pct_of_portfolio: number;
     lots_count: number;
   }[];

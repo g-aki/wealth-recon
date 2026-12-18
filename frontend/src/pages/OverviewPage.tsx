@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -66,8 +66,14 @@ export default function OverviewPage({
   loading,
 }: OverviewPageProps) {
   const [allocationView, setAllocationView] = useState<"asset" | "platform">("asset");
-  const [usdInrRate, setUsdInrRate] = useState<number>(85);
+  const [usdInrRate, setUsdInrRate] = useState<number>(() => usPortfolio?.summary?.current_fx_rate ?? 91.9);
   const [holdingsExpanded, setHoldingsExpanded] = useState(false);
+
+  useEffect(() => {
+    if (usPortfolio?.summary?.current_fx_rate) {
+      setUsdInrRate(usPortfolio.summary.current_fx_rate);
+    }
+  }, [usPortfolio?.summary?.current_fx_rate]);
   const [assetFilter, setAssetFilter] = useState<string[]>(["Equity", "ETF", "Bond", "Mutual Fund"]);
   const [platformFilter, setPlatformFilter] = useState<string[]>(["Groww", "Paytm", "Zerodha"]);
   const [search, setSearch] = useState("");
@@ -106,7 +112,14 @@ export default function OverviewPage({
   const epfBal = epfSummary?.has_epf ? epfSummary.summary.net_epf_balance : 0;
   const totalIndiaWealth = indiaMarketVal + epfBal;
   const usSummary = usPortfolio?.summary;
-  const usValInr = (usSummary?.current_value_usd ?? 0) * usdInrRate;
+  const usingLiveSbiRate = Boolean(usSummary?.current_fx_rate && Math.abs(usdInrRate - usSummary.current_fx_rate) < 0.001);
+  const usValInr = usingLiveSbiRate && usSummary?.current_value_inr !== undefined
+    ? usSummary.current_value_inr
+    : (usSummary?.current_value_usd ?? 0) * usdInrRate;
+  const usInvInr = usingLiveSbiRate && usSummary?.total_invested_inr !== undefined
+    ? usSummary.total_invested_inr
+    : (usSummary?.total_invested_usd ?? 0) * usdInrRate;
+  const usPnlInr = usValInr - usInvInr;
   const totalGlobalWealth = totalIndiaWealth + usValInr;
 
   const totalAssetAllocation = useMemo<AssetAllocation[]>(() => {
@@ -125,15 +138,13 @@ export default function OverviewPage({
       });
     }
     if (usSummary && usSummary.current_value_usd > 0) {
-      const usInvInr = usSummary.total_invested_usd * usdInrRate;
-      const usPnlInr = usSummary.unrealized_pnl_usd * usdInrRate;
       base.push({
         asset_class: "US Equities & ESPP",
         holdings_count: usSummary.positions_count,
         invested_value: usInvInr,
         current_value: usValInr,
         unrealized_pnl: usPnlInr,
-        pnl_pct: usSummary.pnl_pct,
+        pnl_pct: usInvInr > 0 ? Number(((usPnlInr / usInvInr) * 100).toFixed(2)) : usSummary.pnl_pct,
         allocation_pct: 0,
       });
     }
@@ -144,7 +155,7 @@ export default function OverviewPage({
         allocation_pct: grandTotal > 0 ? Number(((r.current_value / grandTotal) * 100).toFixed(2)) : 0,
       }))
       .sort((a, b) => b.current_value - a.current_value);
-  }, [allocation, epfSummary, epfBal, usSummary, usValInr, usdInrRate]);
+  }, [allocation, epfSummary, epfBal, usSummary, usValInr, usInvInr, usPnlInr]);
 
   const totalPlatformAllocation = useMemo<AssetAllocation[]>(() => {
     const base = platformAllocation.map((a) => ({ ...a }));
@@ -162,15 +173,13 @@ export default function OverviewPage({
       });
     }
     if (usSummary && usSummary.current_value_usd > 0) {
-      const usInvInr = usSummary.total_invested_usd * usdInrRate;
-      const usPnlInr = usSummary.unrealized_pnl_usd * usdInrRate;
       base.push({
         asset_class: "US Brokers (Schwab/Fidelity)",
         holdings_count: usSummary.positions_count,
         invested_value: usInvInr,
         current_value: usValInr,
         unrealized_pnl: usPnlInr,
-        pnl_pct: usSummary.pnl_pct,
+        pnl_pct: usInvInr > 0 ? Number(((usPnlInr / usInvInr) * 100).toFixed(2)) : usSummary.pnl_pct,
         allocation_pct: 0,
       });
     }
@@ -181,7 +190,7 @@ export default function OverviewPage({
         allocation_pct: grandTotal > 0 ? Number(((r.current_value / grandTotal) * 100).toFixed(2)) : 0,
       }))
       .sort((a, b) => b.current_value - a.current_value);
-  }, [platformAllocation, epfSummary, epfBal, usSummary, usValInr, usdInrRate]);
+  }, [platformAllocation, epfSummary, epfBal, usSummary, usValInr, usInvInr, usPnlInr]);
 
   return (
     <div className="space-y-6">
@@ -196,14 +205,16 @@ export default function OverviewPage({
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-400">
-              <span>USD/INR:</span>
+              <span>
+                SBI TT Buy{usSummary?.current_fx_date ? ` (${usSummary.current_fx_date})` : ""}:
+              </span>
               <input
                 type="number"
-                step="0.5"
+                step="0.01"
                 min="1"
                 value={usdInrRate}
-                onChange={(e) => setUsdInrRate(Math.max(1, Number(e.target.value) || 85))}
-                className="w-14 bg-transparent font-medium text-white focus:outline-none"
+                onChange={(e) => setUsdInrRate(Math.max(1, Number(e.target.value) || 91.9))}
+                className="w-16 bg-transparent font-medium text-white focus:outline-none"
               />
             </label>
             <div className="text-right">
@@ -256,7 +267,7 @@ export default function OverviewPage({
             className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-left transition hover:border-sky-500/50 hover:bg-slate-950"
           >
             <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-              <span>US Equities &amp; ESPP (USD)</span>
+              <span>Foreign Stocks &amp; ESPP</span>
               <DollarSign className="h-4 w-4 text-sky-400" />
             </div>
             <div className="mt-1.5 text-2xl font-bold text-sky-400">

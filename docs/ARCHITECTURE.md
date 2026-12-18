@@ -8,7 +8,7 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 
 ```mermaid
 flowchart TD
-    UI["React + Vite + Tailwind UI (frontend/)\nLight/Dark Theme | Wealth Overview | Indian Brokers Hub | US Stocks | EPF | Audit & Recon | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
+    UI["React + Vite + Tailwind UI (frontend/)\nLight/Dark Theme | Wealth Overview | Indian Brokers Hub | Foreign Stocks | EPF | Audit & Recon | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
 
     subgraph Ingestion["Pluggable Ingestion Pipeline"]
         API -->|/api/users/id/upload & /api/ingest/sync| ING["ingest_directory (ingest.py)"]
@@ -152,6 +152,14 @@ erDiagram
         numeric eps_contribution
         numeric ee_withdrawal
         numeric er_withdrawal
+    }
+    fx_rates {
+        int id PK
+        date rate_date
+        text currency
+        numeric tt_buy
+        numeric tt_sell
+        text source
     }
 ```
 

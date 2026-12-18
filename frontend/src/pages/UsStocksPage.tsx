@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, BarChart3, Clock, DollarSign, Layers, Search, TrendingUp } from "lucide-react";
 import {
   Bar,
@@ -16,7 +16,7 @@ import {
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
-import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtNum, fmtUSD } from "../types";
+import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtINR, fmtNum, fmtUSD } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 
 interface UsStocksPageProps {
@@ -32,6 +32,14 @@ const SOURCE_COLORS: Record<string, string> = {
 const SYMBOL_BAR_COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#fb7185", "#22d3ee"];
 
 export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
+  const [displayCurrency, setDisplayCurrency] = useState<"USD" | "INR">("USD");
+  const [rateType, setRateType] = useState<"tt_buy" | "tt_sell">("tt_buy");
+  const [fxOverrideData, setFxOverrideData] = useState<UsPortfolioData | null>(null);
+  const [fxEditorOpen, setFxEditorOpen] = useState(false);
+  const [fxDateInput, setFxDateInput] = useState(() => new Date().toISOString().slice(0, 10));
+  const [fxBuyInput, setFxBuyInput] = useState("92.00");
+  const [fxSellInput, setFxSellInput] = useState("92.85");
+  const [fxSaving, setFxSaving] = useState(false);
   const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
   const [groupBySymbol, setGroupBySymbol] = useState(false);
   const [tableExpanded, setTableExpanded] = useState(true);
@@ -45,9 +53,62 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   const [hpFilter, setHpFilter] = useState<string[]>(["Short Term", "Long Term"]);
   const [search, setSearch] = useState("");
 
-  const positions = data?.positions ?? [];
-  const lots = data?.lots ?? [];
-  const s = data?.summary;
+  const activeData = fxOverrideData ?? data;
+
+  const refreshUsPortfolio = async (rt: "tt_buy" | "tt_sell") => {
+    const uid = localStorage.getItem("wealth_recon_user_id") || "1";
+    const resp = await fetch(`/api/us/portfolio?user_id=${uid}&rate_type=${rt}`);
+    if (resp.ok) {
+      setFxOverrideData(await resp.json());
+    }
+  };
+
+  useEffect(() => {
+    if (displayCurrency !== "INR") return;
+    if (rateType === "tt_buy" && !fxOverrideData) return;
+    let cancelled = false;
+    const uid = localStorage.getItem("wealth_recon_user_id") || "1";
+    fetch(`/api/us/portfolio?user_id=${uid}&rate_type=${rateType}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!cancelled && j) setFxOverrideData(j);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [displayCurrency, rateType]);
+
+  const handleSaveFxRate = async () => {
+    const buyVal = Number(fxBuyInput);
+    const sellVal = Number(fxSellInput);
+    if (!fxDateInput || !buyVal || !sellVal) return;
+    setFxSaving(true);
+    try {
+      const resp = await fetch("/api/fx/rates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currency: "USD",
+          source: "SBI_TT",
+          rates: [{ rate_date: fxDateInput, tt_buy: buyVal, tt_sell: sellVal }],
+        }),
+      });
+      if (resp.ok) {
+        await refreshUsPortfolio(rateType);
+        setFxEditorOpen(false);
+      }
+    } finally {
+      setFxSaving(false);
+    }
+  };
+
+  const positions = activeData?.positions ?? [];
+  const lots = activeData?.lots ?? [];
+  const s = activeData?.summary;
+  const curFxRate = s?.current_fx_rate ?? 85;
+  const isInr = displayCurrency === "INR";
+  const fmtVal = (usd: number, inr?: number | null) => (isInr ? fmtINR(inr ?? usd * curFxRate) : fmtUSD(usd));
 
   const filteredPositions = useMemo(() => {
     return positions.filter((p) => {
@@ -199,9 +260,9 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           : String(yrNum);
 
       const qty = Number(l.quantity) || 0;
-      const cb = Number(l.cost_basis) || 0;
-      const mv = Number(l.market_value) || 0;
-      const gl = Number(l.gain_loss) || 0;
+      const cb = isInr ? Number(l.cost_basis_inr ?? Number(l.cost_basis) * curFxRate) : Number(l.cost_basis) || 0;
+      const mv = isInr ? Number(l.market_value_inr ?? Number(l.market_value) * curFxRate) : Number(l.market_value) || 0;
+      const gl = mv - cb;
 
       const yBucket = (byYear[year] ??= {
         year,
@@ -267,19 +328,109 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
     });
 
     return { yearlyTotalRows: totalRows, yearlyStockRows: stockRows, yearlyChartData: chartRows };
-  }, [lots, allSymbols, yearlySymbolFilter, yearlyMetric, yearlyPeriodMode]);
+  }, [lots, allSymbols, yearlySymbolFilter, yearlyMetric, yearlyPeriodMode, isInr, curFxRate]);
 
   return (
     <div className="space-y-6">
-      {/* KPI Cards in USD */}
+      {/* Currency & SBI TT Rate Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <span className="font-semibold text-white">Display Currency:</span>
+          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+            {(["USD", "INR"] as const).map((cur) => (
+              <button
+                key={cur}
+                type="button"
+                onClick={() => setDisplayCurrency(cur)}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  displayCurrency === cur ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {cur === "USD" ? "USD ($)" : "INR (₹ SBI TT)"}
+              </button>
+            ))}
+          </div>
+          {isInr && (
+            <select
+              value={rateType}
+              onChange={(e) => setRateType(e.target.value as "tt_buy" | "tt_sell")}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none"
+            >
+              <option value="tt_buy">SBI TT Buy (Tax / Acq &amp; Val)</option>
+              <option value="tt_sell">SBI TT Sell</option>
+            </select>
+          )}
+        </div>
+        {s?.current_fx_rate && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            <span>
+              Latest SBI {rateType === "tt_sell" ? "TT Sell" : "TT Buy"}:{" "}
+              <strong className="text-sky-300">₹{s.current_fx_rate.toFixed(2)}</strong>
+              {s.current_fx_date ? ` (${s.current_fx_date})` : ""} •{" "}
+              <span className="text-slate-500">All buys/cost basis use historical SBI TT Buy</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setFxEditorOpen((v) => !v)}
+              className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-medium text-sky-300 hover:border-sky-500"
+            >
+              {fxEditorOpen ? "Close" : "+ Update SBI Rate"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {fxEditorOpen && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs">
+          <label className="space-y-1">
+            <span className="block text-slate-400">Rate Date</span>
+            <input
+              type="date"
+              value={fxDateInput}
+              onChange={(e) => setFxDateInput(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-slate-400">SBI TT Buy (₹)</span>
+            <input
+              type="number"
+              step="0.01"
+              value={fxBuyInput}
+              onChange={(e) => setFxBuyInput(e.target.value)}
+              className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-slate-400">SBI TT Sell (₹)</span>
+            <input
+              type="number"
+              step="0.01"
+              value={fxSellInput}
+              onChange={(e) => setFxSellInput(e.target.value)}
+              className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={fxSaving}
+            onClick={handleSaveFxRate}
+            className="rounded-lg bg-sky-600 px-3.5 py-1.5 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            {fxSaving ? "Saving..." : "Save SBI Rate"}
+          </button>
+        </div>
+      )}
+
+      {/* KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-            <span>US Cost Basis (USD)</span>
+            <span>US Cost Basis ({displayCurrency})</span>
             <DollarSign className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-white">
-            {fmtUSD(s?.total_invested_usd ?? 0)}
+            {fmtVal(s?.total_invested_usd ?? 0, s?.total_invested_inr)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             {s?.positions_count ?? 0} positions • {s?.lots_count ?? 0} tax lots
@@ -288,11 +439,11 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-            <span>US Market Value (USD)</span>
+            <span>US Market Value ({displayCurrency})</span>
             <TrendingUp className="h-4 w-4 text-sky-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-sky-400">
-            {fmtUSD(s?.current_value_usd ?? 0)}
+            {fmtVal(s?.current_value_usd ?? 0, s?.current_value_inr)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             Total shares: {fmtNum(s?.total_shares ?? 0, 4)}
@@ -301,8 +452,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-            <span>Unrealized Gain / Loss (USD)</span>
-            {(s?.unrealized_pnl_usd ?? 0) >= 0 ? (
+            <span>Unrealized Gain / Loss ({displayCurrency})</span>
+            {(isInr ? (s?.unrealized_pnl_inr ?? 0) : (s?.unrealized_pnl_usd ?? 0)) >= 0 ? (
               <ArrowUpRight className="h-4 w-4 text-emerald-400" />
             ) : (
               <ArrowDownRight className="h-4 w-4 text-rose-400" />
@@ -310,10 +461,12 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </div>
           <div
             className={`mt-2 text-2xl font-bold ${
-              (s?.unrealized_pnl_usd ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"
+              (isInr ? (s?.unrealized_pnl_inr ?? 0) : (s?.unrealized_pnl_usd ?? 0)) >= 0
+                ? "text-emerald-400"
+                : "text-rose-400"
             }`}
           >
-            {fmtUSD(s?.unrealized_pnl_usd ?? 0)}
+            {fmtVal(s?.unrealized_pnl_usd ?? 0, s?.unrealized_pnl_inr)}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             Abs:{" "}
@@ -343,7 +496,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
             LT {s?.lt_pct ?? 0}% • ST {s?.st_pct ?? 0}%
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            LT (&gt;2y): {fmtUSD(s?.lt_current_usd ?? 0)} • ST (≤2y): {fmtUSD(s?.st_current_usd ?? 0)}
+            LT (&gt;2y): {fmtVal(s?.lt_current_usd ?? 0, s?.lt_current_inr)} • ST (≤2y):{" "}
+            {fmtVal(s?.st_current_usd ?? 0, s?.st_current_inr)}
           </div>
           {s?.cutoff_date && (
             <div className="mt-0.5 text-[11px] text-slate-500">2-Yr Cutoff: {s.cutoff_date}</div>
@@ -560,9 +714,9 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                         { header: yearlyPeriodMode === "fy" ? "Financial Year" : "Year", value: (r) => r.year },
                       { header: "Lots", value: (r) => r.lots_count },
                       { header: "Shares", value: (r) => r.shares.toFixed(4) },
-                      { header: "Cost Basis (USD)", value: (r) => r.cost_basis.toFixed(2) },
-                      { header: "Market Value (USD)", value: (r) => r.market_value.toFixed(2) },
-                      { header: "Gain/Loss (USD)", value: (r) => r.gain_loss.toFixed(2) },
+                      { header: `Cost Basis (${displayCurrency})`, value: (r) => r.cost_basis.toFixed(2) },
+                      { header: `Market Value (${displayCurrency})`, value: (r) => r.market_value.toFixed(2) },
+                      { header: `Gain/Loss (${displayCurrency})`, value: (r) => r.gain_loss.toFixed(2) },
                       { header: "Return (%)", value: (r) => r.return_pct.toFixed(2) },
                     ])
                   : downloadCsv(
@@ -573,10 +727,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                       { header: "Symbol", value: (r) => r.symbol },
                       { header: "Lots", value: (r) => r.lots_count },
                       { header: "Shares", value: (r) => r.shares.toFixed(4) },
-                      { header: "Avg Cost/Sh (USD)", value: (r) => r.avg_cost.toFixed(4) },
-                      { header: "Cost Basis (USD)", value: (r) => r.cost_basis.toFixed(2) },
-                      { header: "Market Value (USD)", value: (r) => r.market_value.toFixed(2) },
-                      { header: "Gain/Loss (USD)", value: (r) => r.gain_loss.toFixed(2) },
+                      { header: `Avg Cost/Sh (${displayCurrency})`, value: (r) => r.avg_cost.toFixed(4) },
+                      { header: `Cost Basis (${displayCurrency})`, value: (r) => r.cost_basis.toFixed(2) },
+                      { header: `Market Value (${displayCurrency})`, value: (r) => r.market_value.toFixed(2) },
+                      { header: `Gain/Loss (${displayCurrency})`, value: (r) => r.gain_loss.toFixed(2) },
                       { header: "Return (%)", value: (r) => r.return_pct.toFixed(2) },
                     ])
               }
@@ -593,7 +747,13 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
               <YAxis
                 stroke="#94a3b8"
                 fontSize={12}
-                tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+                tickFormatter={(v) => {
+                  const n = Number(v);
+                  if (isInr) {
+                    return n >= 100000 ? `₹${(n / 100000).toFixed(1)}L` : `₹${Math.round(n / 1000)}k`;
+                  }
+                  return `$${Math.round(n / 1000)}k`;
+                }}
               />
               <Tooltip
                 contentStyle={{
@@ -603,7 +763,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   color: "#f8fafc",
                 }}
                 itemStyle={{ color: "#f8fafc" }}
-                formatter={(value: unknown, name: unknown) => [fmtUSD(Number(value)), String(name)]}
+                formatter={(value: unknown, name: unknown) => [
+                  isInr ? fmtINR(Number(value)) : fmtUSD(Number(value)),
+                  String(name),
+                ]}
               />
               <Legend wrapperStyle={{ fontSize: "12px", color: "#cbd5e1" }} />
               {yearlyView === "total" ? (
@@ -639,8 +802,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   <th className="pb-2.5 font-medium">Year</th>
                   <th className="pb-2.5 text-right font-medium">Lots</th>
                   <th className="pb-2.5 text-right font-medium">Shares Purchased</th>
-                  <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
-                  <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Cost Basis ({displayCurrency})</th>
+                  <th className="pb-2.5 text-right font-medium">Market Value ({displayCurrency})</th>
                   <th className="pb-2.5 text-right font-medium">Gain / Loss</th>
                   <th className="pb-2.5 text-right font-medium">Return %</th>
                 </tr>
@@ -651,14 +814,14 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                     <td className="py-2.5 font-semibold text-white">{r.year}</td>
                     <td className="py-2.5 text-right text-slate-300">{r.lots_count}</td>
                     <td className="py-2.5 text-right text-slate-300">{fmtNum(r.shares, 4)}</td>
-                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.cost_basis)}</td>
-                    <td className="py-2.5 text-right font-medium text-white">{fmtUSD(r.market_value)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{isInr ? fmtINR(r.cost_basis) : fmtUSD(r.cost_basis)}</td>
+                    <td className="py-2.5 text-right font-medium text-white">{isInr ? fmtINR(r.market_value) : fmtUSD(r.market_value)}</td>
                     <td
                       className={`py-2.5 text-right font-medium ${
                         r.gain_loss >= 0 ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
-                      {fmtUSD(r.gain_loss)}
+                      {isInr ? fmtINR(r.gain_loss) : fmtUSD(r.gain_loss)}
                     </td>
                     <td
                       className={`py-2.5 text-right font-medium ${
@@ -683,13 +846,13 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                     {fmtNum(yearlyTotalRows.reduce((a, r) => a + r.shares, 0), 4)}
                   </td>
                   <td className="py-2.5 text-right text-slate-200">
-                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.cost_basis, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyTotalRows.reduce((a, r) => a + r.cost_basis, 0))}
                   </td>
                   <td className="py-2.5 text-right text-white">
-                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.market_value, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyTotalRows.reduce((a, r) => a + r.market_value, 0))}
                   </td>
                   <td className="py-2.5 text-right text-emerald-400">
-                    {fmtUSD(yearlyTotalRows.reduce((a, r) => a + r.gain_loss, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyTotalRows.reduce((a, r) => a + r.gain_loss, 0))}
                   </td>
                   <td className="py-2.5 text-right text-slate-300">—</td>
                 </tr>
@@ -704,8 +867,8 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   <th className="pb-2.5 text-right font-medium">Lots</th>
                   <th className="pb-2.5 text-right font-medium">Shares</th>
                   <th className="pb-2.5 text-right font-medium">Avg Cost/Sh</th>
-                  <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
-                  <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
+                  <th className="pb-2.5 text-right font-medium">Cost Basis ({displayCurrency})</th>
+                  <th className="pb-2.5 text-right font-medium">Market Value ({displayCurrency})</th>
                   <th className="pb-2.5 text-right font-medium">Gain / Loss</th>
                   <th className="pb-2.5 text-right font-medium">Return %</th>
                 </tr>
@@ -717,15 +880,15 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                     <td className="py-2.5 font-semibold text-white">{r.symbol}</td>
                     <td className="py-2.5 text-right text-slate-300">{r.lots_count}</td>
                     <td className="py-2.5 text-right text-slate-300">{fmtNum(r.shares, 4)}</td>
-                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.avg_cost)}</td>
-                    <td className="py-2.5 text-right text-slate-300">{fmtUSD(r.cost_basis)}</td>
-                    <td className="py-2.5 text-right font-medium text-white">{fmtUSD(r.market_value)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{(isInr ? fmtINR : fmtUSD)(r.avg_cost)}</td>
+                    <td className="py-2.5 text-right text-slate-300">{(isInr ? fmtINR : fmtUSD)(r.cost_basis)}</td>
+                    <td className="py-2.5 text-right font-medium text-white">{(isInr ? fmtINR : fmtUSD)(r.market_value)}</td>
                     <td
                       className={`py-2.5 text-right font-medium ${
                         r.gain_loss >= 0 ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
-                      {fmtUSD(r.gain_loss)}
+                      {(isInr ? fmtINR : fmtUSD)(r.gain_loss)}
                     </td>
                     <td
                       className={`py-2.5 text-right font-medium ${
@@ -751,13 +914,13 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   </td>
                   <td />
                   <td className="py-2.5 text-right text-slate-200">
-                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.cost_basis, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyStockRows.reduce((a, r) => a + r.cost_basis, 0))}
                   </td>
                   <td className="py-2.5 text-right text-white">
-                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.market_value, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyStockRows.reduce((a, r) => a + r.market_value, 0))}
                   </td>
                   <td className="py-2.5 text-right text-emerald-400">
-                    {fmtUSD(yearlyStockRows.reduce((a, r) => a + r.gain_loss, 0))}
+                    {(isInr ? fmtINR : fmtUSD)(yearlyStockRows.reduce((a, r) => a + r.gain_loss, 0))}
                   </td>
                   <td className="py-2.5 text-right text-slate-300">—</td>
                 </tr>
@@ -915,18 +1078,26 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                     </td>
                     <td className="py-3 text-right text-slate-300">{p.lots_count}</td>
                     <td className="py-3 text-right text-slate-300">{fmtNum(p.quantity, 4)}</td>
-                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.avg_cost_usd)}</td>
-                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.current_price_usd)}</td>
-                    <td className="py-3 text-right text-slate-300">{fmtUSD(p.cost_basis_usd)}</td>
+                    <td className="py-3 text-right text-slate-300">
+                      {fmtVal(p.avg_cost_usd, p.avg_cost_inr)}
+                    </td>
+                    <td className="py-3 text-right text-slate-300">
+                      {fmtVal(p.current_price_usd, p.current_price_inr)}
+                    </td>
+                    <td className="py-3 text-right text-slate-300">
+                      {fmtVal(p.cost_basis_usd, p.cost_basis_inr)}
+                    </td>
                     <td className="py-3 text-right font-medium text-white">
-                      {fmtUSD(p.market_value_usd)}
+                      {fmtVal(p.market_value_usd, p.market_value_inr)}
                     </td>
                     <td
                       className={`py-3 text-right font-medium ${
-                        p.gain_loss_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+                        (isInr ? (p.gain_loss_inr ?? p.gain_loss_usd) : p.gain_loss_usd) >= 0
+                          ? "text-emerald-400"
+                          : "text-rose-400"
                       }`}
                     >
-                      {fmtUSD(p.gain_loss_usd)} ({p.gain_loss_pct >= 0 ? "+" : ""}
+                      {fmtVal(p.gain_loss_usd, p.gain_loss_inr)} ({p.gain_loss_pct >= 0 ? "+" : ""}
                       {Number(p.gain_loss_pct).toFixed(2)}%)
                     </td>
                   </tr>
@@ -1003,17 +1174,24 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                         </span>
                       </td>
                       <td className="py-2.5 text-right text-slate-300">{fmtNum(l.quantity, 4)}</td>
-                      <td className="py-2.5 text-right text-slate-300">{fmtUSD(l.cost_per_share)}</td>
-                      <td className="py-2.5 text-right text-slate-300">{fmtUSD(l.cost_basis)}</td>
+                      <td className="py-2.5 text-right text-slate-300">
+                        {fmtVal(Number(l.cost_per_share), l.acq_fx_rate ? Number(l.cost_per_share) * l.acq_fx_rate : undefined)}
+                      </td>
+                      <td className="py-2.5 text-right text-slate-300">
+                        <div>{fmtVal(Number(l.cost_basis), l.cost_basis_inr)}</div>
+                        {isInr && l.acq_fx_rate && (
+                          <div className="text-[10px] text-slate-500">@ ₹{l.acq_fx_rate.toFixed(2)}</div>
+                        )}
+                      </td>
                       <td className="py-2.5 text-right font-medium text-white">
-                        {fmtUSD(l.market_value)}
+                        {fmtVal(Number(l.market_value), l.market_value_inr)}
                       </td>
                       <td
                         className={`py-2.5 text-right font-medium ${
-                          gl >= 0 ? "text-emerald-400" : "text-rose-400"
+                          (isInr ? (l.gain_loss_inr ?? gl) : gl) >= 0 ? "text-emerald-400" : "text-rose-400"
                         }`}
                       >
-                        {fmtUSD(gl)}
+                        {fmtVal(gl, l.gain_loss_inr)}
                       </td>
                     </tr>
                   );

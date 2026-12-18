@@ -168,3 +168,14 @@ ALTER TABLE consolidated_holdings ADD COLUMN IF NOT EXISTS market TEXT NOT NULL 
 ALTER TABLE consolidated_holdings ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'INR';
 ALTER TABLE consolidated_transactions ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT 'IN';
 ALTER TABLE consolidated_transactions ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'INR';
+
+CREATE TABLE IF NOT EXISTS fx_rates (
+    id          BIGSERIAL PRIMARY KEY,
+    rate_date   DATE NOT NULL,
+    currency    TEXT NOT NULL DEFAULT 'USD',
+    tt_buy      NUMERIC(10, 4) NOT NULL,
+    tt_sell     NUMERIC(10, 4) NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'SBI_TT',
+    UNIQUE (rate_date, currency, source)
+);
+CREATE INDEX IF NOT EXISTS idx_fx_rates_currency_date ON fx_rates(currency, rate_date DESC);

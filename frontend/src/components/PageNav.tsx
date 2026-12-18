@@ -18,7 +18,7 @@ interface PageNavProps {
 const NAV_ITEMS: { id: PageId; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "all", label: "Wealth Overview", icon: LayoutDashboard },
   { id: "brokers", label: "Indian Brokers", icon: Building2 },
-  { id: "us_stocks", label: "US Stocks (USD)", icon: DollarSign },
+  { id: "us_stocks", label: "Foreign Stocks", icon: DollarSign },
   { id: "epf", label: "EPF & Retirement", icon: Landmark },
   { id: "audit", label: "Audit & Recon", icon: ShieldAlert },
   { id: "transactions", label: "Transactions", icon: ArrowLeftRight },

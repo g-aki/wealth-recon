@@ -49,7 +49,7 @@ wealth-recon/
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx              # Navigation, user switcher, re-sync controls
-│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub, US Stocks, EPF, Audit, Transactions
+│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub, Foreign Stocks, EPF, Audit, Transactions
 │   │   └── components/          # Charts, multi-select filters, CSV export, upload modal
 │   └── package.json
 └── docs/

@@ -36,7 +36,9 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `GET` | `/api/transactions` | List normalized buy/sell/dividend transactions | `user_id`, `source_system`, `asset_class`, `search` |
 | `GET` | `/api/transactions/linked-mf` | Cross-source linked MF events (deduplicating Groww, Paytm, CAMS PDF, CAMS XLS) | `user_id` |
 | `GET` | `/api/fund-ledger` | Broker fund ledger entries (deposits, withdrawals, settlements) | `user_id`, `platform` (`All`, `Groww`, `Paytm Money`) |
-| `GET` | `/api/us/portfolio` | US Stocks (USD) summary, broker/symbol/asset allocation, tax lots, ESPP purchases, and Calendar/Indian FY annual breakdowns | `user_id` |
+| `GET` | `/api/us/portfolio` | US Stocks (USD) summary, broker/symbol/asset allocation, tax lots, ESPP purchases, and historical SBI TT Buy/Sell INR equivalents | `user_id`, `rate_type` (`tt_buy` / `tt_sell`), `default_fx_rate` |
+| `GET` | `/api/fx/rates` | List stored historical SBI TT Buy / TT Sell FX rates | `currency` (default `USD`) |
+| `POST` | `/api/fx/rates` | Upsert historical SBI TT Buy / TT Sell FX rates | JSON: `{ "currency": "USD", "source": "SBI_TT", "rates": [...] }` |
 
 ---
 
