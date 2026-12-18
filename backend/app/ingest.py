@@ -2,7 +2,7 @@ import hashlib
 from collections import deque
 from decimal import Decimal
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import DB_PATH, get_connection, init_db
 import app.parsers  # noqa: F401 - registers all platform parsers
@@ -18,7 +18,7 @@ def get_user_dirs(conn, user_id: int) -> List[Path]:
         user_root = DATA_DIR / "users" / row["slug"]
         user_root.mkdir(parents=True, exist_ok=True)
         dirs.append(user_root)
-        dirs.extend(d for d in sorted(user_root.iterdir()) if d.is_dir())
+        dirs.extend(d for d in sorted(user_root.iterdir()) if d.is_dir() and not d.name.startswith("_"))
     return dirs
 
 STATEMENT_META: Dict[str, Tuple[str, str]] = {
@@ -72,6 +72,508 @@ def _matches_scope(stmt_type: str, platform: str, asset_type: str) -> bool:
     return True
 
 
+_US_LOT_SNAPSHOT_TYPES = {"us_schwab_lots", "us_espp_purchases", "us_rsu_lots"}
+
+
+def _supersede_us_lot_snapshots(
+    conn,
+    user_id: int,
+    statement_type: str,
+    us_lots: List[Dict[str, Any]],
+) -> None:
+    """Replace prior US lot snapshot rows for the exact (source_system, broker, symbol, share_source) keys in the new upload."""
+    if statement_type not in _US_LOT_SNAPSHOT_TYPES or not us_lots:
+        return
+
+    prior_sf_rows = conn.execute(
+        "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
+        (user_id, statement_type),
+    ).fetchall()
+    prior_sf_ids = [r["id"] for r in prior_sf_rows]
+    if not prior_sf_ids:
+        return
+
+    sf_placeholders = ",".join("?" for _ in prior_sf_ids)
+    lot_keys = {
+        (
+            lot["source_system"],
+            lot["broker_platform"],
+            lot["symbol"],
+            lot.get("share_source") or "",
+        )
+        for lot in us_lots
+    }
+    holding_keys = {(lot["source_system"], lot["symbol"]) for lot in us_lots}
+
+    for src_sys, broker, sym, share_src in lot_keys:
+        conn.execute(
+            f"""
+            DELETE FROM us_stock_lots
+            WHERE user_id = ?
+              AND source_file_id IN ({sf_placeholders})
+              AND source_system = ?
+              AND broker_platform = ?
+              AND symbol = ?
+              AND COALESCE(share_source, '') = ?
+            """,
+            [user_id, *prior_sf_ids, src_sys, broker, sym, share_src],
+        )
+
+    for src_sys, sym in holding_keys:
+        conn.execute(
+            f"""
+            DELETE FROM consolidated_holdings
+            WHERE user_id = ?
+              AND source_file_id IN ({sf_placeholders})
+              AND source_system = ?
+              AND symbol = ?
+            """,
+            [user_id, *prior_sf_ids, src_sys, sym],
+        )
+        conn.execute(
+            f"""
+            DELETE FROM consolidated_transactions
+            WHERE user_id = ?
+              AND source_file_id IN ({sf_placeholders})
+              AND source_system = ?
+              AND symbol = ?
+            """,
+            [user_id, *prior_sf_ids, src_sys, sym],
+        )
+
+    for sf_id in prior_sf_ids:
+        rem = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM us_stock_lots WHERE source_file_id = ?",
+            (sf_id,),
+        ).fetchone()
+        if rem and rem["cnt"] == 0:
+            conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
+
+
+def _load_existing_dedup_sets(conn, user_id: int) -> Tuple[set, set]:
+    existing_ledger_sigs = {
+        (
+            r["source_platform"],
+            r["transaction_date"],
+            r["transaction_type"] or "",
+            r["narration"] or "",
+            r["debit"],
+            r["credit"],
+            r["balance"],
+        )
+        for r in conn.execute(
+            "SELECT source_platform, transaction_date, transaction_type, narration, debit, credit, balance FROM broker_fund_ledger WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+    }
+    existing_order_keys = {
+        (
+            r["source_system"],
+            r["external_order_id"],
+            r["isin"] or "",
+            r["execution_date"],
+        )
+        for r in conn.execute(
+            "SELECT source_system, external_order_id, isin, execution_date FROM consolidated_transactions WHERE user_id = ? AND external_order_id IS NOT NULL",
+            (user_id,),
+        ).fetchall()
+    }
+    return existing_ledger_sigs, existing_order_keys
+
+
+def _apply_symbol_override(parsed: ParsedStatement, symbol: str) -> None:
+    ov = symbol.strip().upper()
+    if not ov:
+        return
+    for coll in (parsed.transactions, parsed.holdings, parsed.us_lots):
+        for item in coll:
+            if item.get("symbol") == "UNKNOWN_SYMBOL":
+                item["symbol"] = ov
+            if isinstance(item.get("instrument_name"), str):
+                item["instrument_name"] = item["instrument_name"].replace("UNKNOWN_SYMBOL", ov)
+            if isinstance(item.get("external_order_id"), str):
+                item["external_order_id"] = item["external_order_id"].replace("UNKNOWN_SYMBOL", ov)
+
+
+def _count_superseded_us_lots(
+    conn,
+    user_id: int,
+    statement_type: str,
+    us_lots: List[Dict[str, Any]],
+) -> int:
+    if statement_type not in _US_LOT_SNAPSHOT_TYPES or not us_lots:
+        return 0
+    prior_sf_rows = conn.execute(
+        "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
+        (user_id, statement_type),
+    ).fetchall()
+    prior_sf_ids = [r["id"] for r in prior_sf_rows]
+    if not prior_sf_ids:
+        return 0
+    sf_placeholders = ",".join("?" for _ in prior_sf_ids)
+    lot_keys = {
+        (
+            lot["source_system"],
+            lot["broker_platform"],
+            lot["symbol"],
+            lot.get("share_source") or "",
+        )
+        for lot in us_lots
+    }
+    total = 0
+    for src_sys, broker, sym, share_src in lot_keys:
+        row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS cnt FROM us_stock_lots
+            WHERE user_id = ?
+              AND source_file_id IN ({sf_placeholders})
+              AND source_system = ?
+              AND broker_platform = ?
+              AND symbol = ?
+              AND COALESCE(share_source, '') = ?
+            """,
+            [user_id, *prior_sf_ids, src_sys, broker, sym, share_src],
+        ).fetchone()
+        if row:
+            total += int(row["cnt"])
+    return total
+
+
+def persist_parsed_statement(
+    conn,
+    user_id: int,
+    file_path: Path,
+    file_hash: str,
+    parsed: ParsedStatement,
+    existing_ledger_sigs: set,
+    existing_order_keys: set,
+) -> Dict[str, Any]:
+    """Persist a ParsedStatement to Postgres, handling deduplication and US lot snapshot replacement."""
+    dedup_txs = []
+    new_order_keys_this_file = set()
+    for tx in parsed.transactions:
+        ext_id = tx.get("external_order_id")
+        if ext_id and tx.get("source_system") == "Paytm_EQ":
+            okey = (tx["source_system"], ext_id, tx.get("isin") or "", tx["execution_date"])
+            if okey in existing_order_keys:
+                continue
+            new_order_keys_this_file.add(okey)
+        dedup_txs.append(tx)
+    existing_order_keys.update(new_order_keys_this_file)
+
+    dedup_ledger = []
+    for fl in parsed.fund_ledger:
+        sig = (
+            fl["source_platform"],
+            fl["transaction_date"],
+            fl["transaction_type"] or "",
+            fl["narration"] or "",
+            fl["debit"],
+            fl["credit"],
+            fl["balance"],
+        )
+        if sig in existing_ledger_sigs:
+            continue
+        existing_ledger_sigs.add(sig)
+        dedup_ledger.append(fl)
+
+    _supersede_us_lot_snapshots(conn, user_id, parsed.statement_type, parsed.us_lots)
+
+    total_rows = (
+        len(parsed.holdings)
+        + len(dedup_txs)
+        + len(dedup_ledger)
+        + len(parsed.us_lots)
+        + len(parsed.bank_transactions)
+        + len(parsed.epf_entries)
+    )
+
+    cur = conn.execute(
+        """
+        INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed, period_start, period_end)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user_id,
+            file_path.name,
+            str(file_path),
+            parsed.statement_type,
+            file_hash,
+            total_rows,
+            parsed.period_start or None,
+            parsed.period_end or None,
+        ),
+    )
+    source_file_id = cur.lastrowid
+
+    for h in parsed.holdings:
+        conn.execute(
+            """
+            INSERT INTO consolidated_holdings (
+                user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
+                amc_or_exchange, category, sub_category, folio_no, source_platform,
+                quantity, avg_buy_price, invested_value, current_price, current_value,
+                unrealized_pnl, xirr_pct, as_of_date, market, currency
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                h.get("source_system", "Groww"),
+                h["asset_class"],
+                h["instrument_name"],
+                h.get("isin"),
+                h.get("symbol"),
+                h.get("amc_or_exchange"),
+                h.get("category"),
+                h.get("sub_category"),
+                h.get("folio_no"),
+                h["source_platform"],
+                h["quantity"],
+                h.get("avg_buy_price") or None,
+                h["invested_value"],
+                h.get("current_price") or None,
+                h["current_value"],
+                h["unrealized_pnl"],
+                h.get("xirr_pct") or None,
+                h.get("as_of_date") or None,
+                h.get("market", "IN"),
+                h.get("currency", "INR"),
+            ),
+        )
+
+    for tx in dedup_txs:
+        conn.execute(
+            """
+            INSERT INTO consolidated_transactions (
+                user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
+                folio_no, transaction_type, quantity, unit_price, gross_amount,
+                exchange, external_order_id, execution_date, order_status, market, currency
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                tx.get("source_system", "Groww"),
+                tx["asset_class"],
+                tx["instrument_name"],
+                tx.get("isin"),
+                tx.get("symbol"),
+                tx.get("folio_no"),
+                tx["transaction_type"],
+                tx["quantity"],
+                tx["unit_price"],
+                tx["gross_amount"],
+                tx.get("exchange"),
+                tx.get("external_order_id"),
+                tx["execution_date"],
+                tx.get("order_status"),
+                tx.get("market", "IN"),
+                tx.get("currency", "INR"),
+            ),
+        )
+
+    for fl in dedup_ledger:
+        conn.execute(
+            """
+            INSERT INTO broker_fund_ledger (
+                user_id, source_file_id, source_platform, transaction_date, settlement_date,
+                segment_type, transaction_type, narration, bill_no, voucher_no,
+                debit, credit, balance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                fl["source_platform"],
+                fl["transaction_date"],
+                fl.get("settlement_date") or None,
+                fl.get("segment_type"),
+                fl.get("transaction_type"),
+                fl.get("narration"),
+                fl.get("bill_no"),
+                fl.get("voucher_no"),
+                fl["debit"],
+                fl["credit"],
+                fl["balance"],
+            ),
+        )
+
+    for lot in parsed.us_lots:
+        conn.execute(
+            """
+            INSERT INTO us_stock_lots (
+                user_id, source_file_id, source_system, broker_platform, asset_class,
+                symbol, instrument_name, plan_id, share_source,
+                acquired_date, grant_date, holding_period_met_date,
+                quantity, available_to_sell, cost_per_share, cost_basis,
+                current_price, market_value, gain_loss, gain_loss_pct,
+                holding_period, currency
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                lot["source_system"],
+                lot["broker_platform"],
+                lot["asset_class"],
+                lot["symbol"],
+                lot["instrument_name"],
+                lot.get("plan_id"),
+                lot.get("share_source"),
+                lot["acquired_date"],
+                lot.get("grant_date") or None,
+                lot.get("holding_period_met_date") or None,
+                lot["quantity"],
+                lot.get("available_to_sell") or None,
+                lot["cost_per_share"],
+                lot["cost_basis"],
+                lot["current_price"],
+                lot["market_value"],
+                lot["gain_loss"],
+                lot.get("gain_loss_pct") or None,
+                lot["holding_period"],
+                lot.get("currency", "USD"),
+            ),
+        )
+
+    for bt in parsed.bank_transactions:
+        conn.execute(
+            """
+            INSERT INTO bank_transactions (
+                user_id, source_file_id, bank_name, transaction_date, narration,
+                reference_no, debit, credit, balance, category, matched_platform
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                bt["bank_name"],
+                bt["transaction_date"],
+                bt.get("narration"),
+                bt.get("reference_no"),
+                bt["debit"],
+                bt["credit"],
+                bt["balance"],
+                bt["category"],
+                bt.get("matched_platform"),
+            ),
+        )
+
+    for epf in parsed.epf_entries:
+        conn.execute(
+            """
+            INSERT INTO epf_passbook_entries (
+                user_id, source_file_id, uan, member_id, company_name, financial_year,
+                wage_month, transaction_date, particulars, tx_type,
+                ee_deposit, er_deposit, eps_contribution, ee_withdrawal, er_withdrawal,
+                ee_balance, er_balance, pension_balance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_file_id,
+                epf["uan"],
+                epf["member_id"],
+                epf["company_name"],
+                epf["financial_year"],
+                epf.get("wage_month"),
+                epf.get("transaction_date"),
+                epf.get("particulars"),
+                epf["tx_type"],
+                epf["ee_deposit"],
+                epf["er_deposit"],
+                epf["eps_contribution"],
+                epf["ee_withdrawal"],
+                epf["er_withdrawal"],
+                epf["ee_balance"],
+                epf["er_balance"],
+                epf["pension_balance"],
+            ),
+        )
+
+    conn.commit()
+    return {
+        "filename": file_path.name,
+        "status": "imported",
+        "statement_type": parsed.statement_type,
+        "holdings_count": len(parsed.holdings),
+        "transactions_count": len(dedup_txs),
+        "fund_ledger_count": len(dedup_ledger),
+        "us_lots_count": len(parsed.us_lots),
+        "bank_tx_count": len(parsed.bank_transactions),
+        "epf_count": len(parsed.epf_entries),
+    }
+
+
+def preview_staged_file(
+    file_path: Path,
+    user_id: int = 1,
+    symbol_override: str = "",
+) -> Dict[str, Any]:
+    """Parse a staged file without writing to DB and return a reviewable preview payload."""
+    conn = get_connection()
+    try:
+        file_hash = _sha256(file_path)
+        existing = conn.execute(
+            "SELECT id, filename, rows_parsed, statement_type, period_start FROM source_files WHERE user_id = ? AND file_hash = ?",
+            (user_id, file_hash),
+        ).fetchone()
+        if existing:
+            return {
+                "filename": file_path.name,
+                "status": "skipped_duplicate",
+                "statement_type": existing["statement_type"],
+                "rows_parsed": existing["rows_parsed"],
+            }
+
+        parsed = _parse_any_file(file_path)
+        if symbol_override:
+            _apply_symbol_override(parsed, symbol_override)
+
+        needs_sym = any(t.get("symbol") == "UNKNOWN_SYMBOL" for t in parsed.transactions) or any(
+            l.get("symbol") == "UNKNOWN_SYMBOL" for l in parsed.us_lots
+        ) or any(h.get("symbol") == "UNKNOWN_SYMBOL" for h in parsed.holdings)
+
+        warnings: List[str] = []
+        if needs_sym:
+            warnings.append(
+                "Stock ticker symbol could not be detected automatically. Please enter the ticker symbol before approving."
+            )
+        supersedes_count = _count_superseded_us_lots(conn, user_id, parsed.statement_type, parsed.us_lots)
+        if supersedes_count > 0:
+            warnings.append(
+                f"Approving this upload will replace {supersedes_count} existing lot(s) for the matching symbol/source."
+            )
+
+        return {
+            "filename": file_path.name,
+            "status": "needs_input" if needs_sym else "ready_for_review",
+            "missing_field": "symbol" if needs_sym else None,
+            "warnings": warnings,
+            "supersedes_count": supersedes_count,
+            "statement_type": parsed.statement_type,
+            "period_start": parsed.period_start,
+            "period_end": parsed.period_end,
+            "counts": {
+                "holdings": len(parsed.holdings),
+                "transactions": len(parsed.transactions),
+                "fund_ledger": len(parsed.fund_ledger),
+                "us_lots": len(parsed.us_lots),
+                "bank_transactions": len(parsed.bank_transactions),
+                "epf_entries": len(parsed.epf_entries),
+            },
+            "holdings": parsed.holdings,
+            "transactions": parsed.transactions,
+            "fund_ledger": parsed.fund_ledger,
+            "us_lots": parsed.us_lots,
+            "bank_transactions": parsed.bank_transactions,
+            "epf_entries": parsed.epf_entries,
+        }
+    finally:
+        conn.close()
+
+
 def ingest_directory(
     dirs: Optional[List[Path]] = None,
     db_path: Path = DB_PATH,
@@ -112,34 +614,7 @@ def ingest_directory(
                         if p.is_file() and p.suffix.lower() in {".xlsx", ".xls", ".pdf", ".csv", ".tsv", ".txt"}
                     )
 
-        existing_ledger_sigs = {
-            (
-                r["source_platform"],
-                r["transaction_date"],
-                r["transaction_type"] or "",
-                r["narration"] or "",
-                r["debit"],
-                r["credit"],
-                r["balance"],
-            )
-            for r in conn.execute(
-                "SELECT source_platform, transaction_date, transaction_type, narration, debit, credit, balance FROM broker_fund_ledger WHERE user_id = ?",
-                (user_id,),
-            ).fetchall()
-        }
-
-        existing_order_keys = {
-            (
-                r["source_system"],
-                r["external_order_id"],
-                r["isin"] or "",
-                r["execution_date"],
-            )
-            for r in conn.execute(
-                "SELECT source_system, external_order_id, isin, execution_date FROM consolidated_transactions WHERE user_id = ? AND external_order_id IS NOT NULL",
-                (user_id,),
-            ).fetchall()
-        }
+        existing_ledger_sigs, existing_order_keys = _load_existing_dedup_sets(conn, user_id)
 
         for file_path in files:
             file_hash = _sha256(file_path)
@@ -187,262 +662,18 @@ def ingest_directory(
                         }
                     )
                     continue
-                for coll in (parsed.transactions, parsed.holdings, parsed.us_lots):
-                    for item in coll:
-                        if item.get("symbol") == "UNKNOWN_SYMBOL":
-                            item["symbol"] = ov
-                        if isinstance(item.get("instrument_name"), str):
-                            item["instrument_name"] = item["instrument_name"].replace("UNKNOWN_SYMBOL", ov)
-                        if isinstance(item.get("external_order_id"), str):
-                            item["external_order_id"] = item["external_order_id"].replace("UNKNOWN_SYMBOL", ov)
+                _apply_symbol_override(parsed, ov)
 
-            dedup_txs = []
-            new_order_keys_this_file = set()
-            for tx in parsed.transactions:
-                ext_id = tx.get("external_order_id")
-                if ext_id and tx.get("source_system") == "Paytm_EQ":
-                    okey = (tx["source_system"], ext_id, tx.get("isin") or "", tx["execution_date"])
-                    if okey in existing_order_keys:
-                        continue
-                    new_order_keys_this_file.add(okey)
-                dedup_txs.append(tx)
-            existing_order_keys.update(new_order_keys_this_file)
-
-            dedup_ledger = []
-            for fl in parsed.fund_ledger:
-                sig = (
-                    fl["source_platform"],
-                    fl["transaction_date"],
-                    fl["transaction_type"] or "",
-                    fl["narration"] or "",
-                    fl["debit"],
-                    fl["credit"],
-                    fl["balance"],
-                )
-                if sig in existing_ledger_sigs:
-                    continue
-                existing_ledger_sigs.add(sig)
-                dedup_ledger.append(fl)
-
-            total_rows = len(parsed.holdings) + len(dedup_txs) + len(dedup_ledger) + len(parsed.us_lots) + len(parsed.bank_transactions)
-
-            cur = conn.execute(
-                """
-                INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed, period_start, period_end)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    user_id,
-                    file_path.name,
-                    str(file_path),
-                    parsed.statement_type,
-                    file_hash,
-                    total_rows,
-                    parsed.period_start or None,
-                    parsed.period_end or None,
-                ),
-            )
-            source_file_id = cur.lastrowid
-
-            for h in parsed.holdings:
-                conn.execute(
-                    """
-                    INSERT INTO consolidated_holdings (
-                        user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
-                        amc_or_exchange, category, sub_category, folio_no, source_platform,
-                        quantity, avg_buy_price, invested_value, current_price, current_value,
-                        unrealized_pnl, xirr_pct, as_of_date, market, currency
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        h.get("source_system", "Groww"),
-                        h["asset_class"],
-                        h["instrument_name"],
-                        h["isin"],
-                        h["symbol"],
-                        h["amc_or_exchange"],
-                        h["category"],
-                        h["sub_category"],
-                        h["folio_no"],
-                        h["source_platform"],
-                        h["quantity"],
-                        h["avg_buy_price"] or None,
-                        h["invested_value"],
-                        h["current_price"] or None,
-                        h["current_value"],
-                        h["unrealized_pnl"],
-                        h["xirr_pct"] or None,
-                        h["as_of_date"] or None,
-                        h.get("market", "IN"),
-                        h.get("currency", "INR"),
-                    ),
-                )
-
-            for tx in dedup_txs:
-                conn.execute(
-                    """
-                    INSERT INTO consolidated_transactions (
-                        user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
-                        folio_no, transaction_type, quantity, unit_price, gross_amount,
-                        exchange, external_order_id, execution_date, order_status, market, currency
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        tx.get("source_system", "Groww"),
-                        tx["asset_class"],
-                        tx["instrument_name"],
-                        tx["isin"],
-                        tx["symbol"],
-                        tx.get("folio_no"),
-                        tx["transaction_type"],
-                        tx["quantity"],
-                        tx["unit_price"],
-                        tx["gross_amount"],
-                        tx["exchange"],
-                        tx["external_order_id"],
-                        tx["execution_date"],
-                        tx["order_status"],
-                        tx.get("market", "IN"),
-                        tx.get("currency", "INR"),
-                    ),
-                )
-
-            for fl in dedup_ledger:
-                conn.execute(
-                    """
-                    INSERT INTO broker_fund_ledger (
-                        user_id, source_file_id, source_platform, transaction_date, settlement_date,
-                        segment_type, transaction_type, narration, bill_no, voucher_no,
-                        debit, credit, balance
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        fl["source_platform"],
-                        fl["transaction_date"],
-                        fl["settlement_date"] or None,
-                        fl["segment_type"],
-                        fl["transaction_type"],
-                        fl["narration"],
-                        fl["bill_no"],
-                        fl["voucher_no"],
-                        fl["debit"],
-                        fl["credit"],
-                        fl["balance"],
-                    ),
-                )
-
-            for lot in parsed.us_lots:
-                conn.execute(
-                    """
-                    INSERT INTO us_stock_lots (
-                        user_id, source_file_id, source_system, broker_platform, asset_class,
-                        symbol, instrument_name, plan_id, share_source,
-                        acquired_date, grant_date, holding_period_met_date,
-                        quantity, available_to_sell, cost_per_share, cost_basis,
-                        current_price, market_value, gain_loss, gain_loss_pct,
-                        holding_period, currency
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        lot["source_system"],
-                        lot["broker_platform"],
-                        lot["asset_class"],
-                        lot["symbol"],
-                        lot["instrument_name"],
-                        lot["plan_id"],
-                        lot["share_source"],
-                        lot["acquired_date"],
-                        lot["grant_date"] or None,
-                        lot["holding_period_met_date"] or None,
-                        lot["quantity"],
-                        lot["available_to_sell"] or None,
-                        lot["cost_per_share"],
-                        lot["cost_basis"],
-                        lot["current_price"],
-                        lot["market_value"],
-                        lot["gain_loss"],
-                        lot["gain_loss_pct"] or None,
-                        lot["holding_period"],
-                        lot.get("currency", "USD"),
-                    ),
-                )
-
-            for bt in parsed.bank_transactions:
-                conn.execute(
-                    """
-                    INSERT INTO bank_transactions (
-                        user_id, source_file_id, bank_name, transaction_date, narration,
-                        reference_no, debit, credit, balance, category, matched_platform
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        bt["bank_name"],
-                        bt["transaction_date"],
-                        bt["narration"],
-                        bt["reference_no"],
-                        bt["debit"],
-                        bt["credit"],
-                        bt["balance"],
-                        bt["category"],
-                        bt["matched_platform"],
-                    ),
-                )
-
-            for epf in parsed.epf_entries:
-                conn.execute(
-                    """
-                    INSERT INTO epf_passbook_entries (
-                        user_id, source_file_id, uan, member_id, company_name, financial_year,
-                        wage_month, transaction_date, particulars, tx_type,
-                        ee_deposit, er_deposit, eps_contribution, ee_withdrawal, er_withdrawal,
-                        ee_balance, er_balance, pension_balance
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        user_id,
-                        source_file_id,
-                        epf["uan"],
-                        epf["member_id"],
-                        epf["company_name"],
-                        epf["financial_year"],
-                        epf["wage_month"],
-                        epf["transaction_date"],
-                        epf["particulars"],
-                        epf["tx_type"],
-                        epf["ee_deposit"],
-                        epf["er_deposit"],
-                        epf["eps_contribution"],
-                        epf["ee_withdrawal"],
-                        epf["er_withdrawal"],
-                        epf["ee_balance"],
-                        epf["er_balance"],
-                        epf["pension_balance"],
-                    ),
-                )
-
-            conn.commit()
             results.append(
-                {
-                    "filename": file_path.name,
-                    "status": "imported",
-                    "statement_type": parsed.statement_type,
-                    "holdings_count": len(parsed.holdings),
-                    "transactions_count": len(dedup_txs),
-                    "fund_ledger_count": len(dedup_ledger),
-                    "us_lots_count": len(parsed.us_lots),
-                    "bank_tx_count": len(parsed.bank_transactions),
-                    "epf_count": len(parsed.epf_entries),
-                }
+                persist_parsed_statement(
+                    conn,
+                    user_id,
+                    file_path,
+                    file_hash,
+                    parsed,
+                    existing_ledger_sigs,
+                    existing_order_keys,
+                )
             )
         reconcile_paytm_demat_cost_basis(conn, user_id=user_id)
     finally:

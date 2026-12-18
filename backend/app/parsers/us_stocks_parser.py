@@ -324,7 +324,7 @@ class UsRsuLotParser(BasePlatformParser):
 
         # Infer symbol from filename prefix if formatted like TICKER_...csv
         stem_match = re.match(r"^([A-Z]{2,5})[_\-\s]", file_path.stem.upper())
-        symbol = stem_match.group(1) if stem_match else "US_RSU_EQUITY"
+        symbol = stem_match.group(1) if stem_match else "UNKNOWN_SYMBOL"
 
         lower_name = file_path.stem.lower()
         if "fidelity" in lower_name or "fidility" in lower_name:

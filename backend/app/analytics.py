@@ -720,8 +720,11 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
         for r in raw_rows:
             k = (
                 r["member_id"],
+                r["financial_year"],
+                r["wage_month"] or "",
                 str(r["transaction_date"]),
                 r["tx_type"],
+                (r["particulars"] or "").strip(),
                 float(Decimal(str(r["ee_deposit"]))),
                 float(Decimal(str(r["er_deposit"]))),
                 float(Decimal(str(r["ee_withdrawal"]))),
