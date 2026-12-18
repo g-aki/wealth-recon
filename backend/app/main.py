@@ -139,6 +139,7 @@ async def upload_user_statements(
     user_id: int,
     files: List[UploadFile] = File(...),
     platform: str = Form(default="Auto"),
+    symbol_overrides: Optional[str] = Form(default=None),
 ):
     conn = get_connection()
     try:
@@ -168,6 +169,16 @@ async def upload_user_statements(
         content = await up.read()
         target.write_bytes(content)
         saved_paths.append(target)
+
+    import json as _json
+    overrides_dict: Dict[str, str] = {}
+    if symbol_overrides:
+        try:
+            parsed_ov = _json.loads(symbol_overrides)
+            if isinstance(parsed_ov, dict):
+                overrides_dict = {str(k): str(v) for k, v in parsed_ov.items()}
+        except Exception:
+            pass
 
     ingest_results = []
     is_explicit_platform = platform.strip().lower() != "auto"
@@ -209,7 +220,9 @@ async def upload_user_statements(
                             "detected_statement_type": actual_parsed.statement_type,
                         })
                         continue
-            res = ingest_directory(explicit_files=[p], user_id=user_id)
+            res = ingest_directory(explicit_files=[p], user_id=user_id, symbol_overrides=overrides_dict)
+            if any(r.get("status") == "needs_input" for r in res):
+                p.unlink(missing_ok=True)
             ingest_results.extend(res)
         except Exception as exc:
             ingest_results.append({
@@ -760,6 +773,56 @@ def us_portfolio(
             for v in by_source.values()
         ]
 
+        div_rows = conn.execute(
+            """
+            SELECT id, source_system, symbol, instrument_name, transaction_type, gross_amount, execution_date
+            FROM consolidated_transactions
+            WHERE user_id = ? AND market = 'US' AND transaction_type IN ('DIVIDEND', 'TAX_WITHHOLDING')
+            ORDER BY execution_date DESC, id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+
+        div_gross_usd = Decimal("0")
+        div_tax_usd = Decimal("0")
+        div_gross_inr = Decimal("0")
+        div_tax_inr = Decimal("0")
+        div_count = 0
+        div_tax_count = 0
+        div_list = []
+
+        for drow in div_rows:
+            amt_usd = Decimal(str(drow["gross_amount"] or 0)).quantize(Decimal("0.01"))
+            exec_raw = drow["execution_date"]
+            exec_dt = exec_raw if isinstance(exec_raw, date) else date.fromisoformat(str(exec_raw)[:10])
+            d_fx_rate, d_fx_date, d_fx_status = fx.resolve(exec_dt, rate_type="tt_buy", default_rate=fallback_dec)
+            amt_inr = (amt_usd * d_fx_rate).quantize(Decimal("0.01"))
+
+            if drow["transaction_type"] == "DIVIDEND":
+                div_gross_usd += amt_usd
+                div_gross_inr += amt_inr
+                div_count += 1
+            else:
+                div_tax_usd += amt_usd
+                div_tax_inr += amt_inr
+                div_tax_count += 1
+
+            div_list.append(
+                {
+                    "id": drow["id"],
+                    "source_system": drow["source_system"],
+                    "symbol": drow["symbol"] or "US_DIV",
+                    "instrument_name": drow["instrument_name"],
+                    "transaction_type": drow["transaction_type"],
+                    "execution_date": exec_dt.isoformat(),
+                    "amount_usd": float(amt_usd),
+                    "fx_rate": float(d_fx_rate),
+                    "fx_date": d_fx_date,
+                    "fx_status": d_fx_status,
+                    "amount_inr": float(amt_inr),
+                }
+            )
+
         return {
             "currency": "USD",
             "summary": {
@@ -796,6 +859,17 @@ def us_portfolio(
             "by_source": source_list,
             "positions": positions,
             "lots": out_lots,
+            "dividends_summary": {
+                "gross_usd": float(div_gross_usd),
+                "tax_withheld_usd": float(div_tax_usd),
+                "net_usd": float(div_gross_usd - div_tax_usd),
+                "gross_inr": float(div_gross_inr),
+                "tax_withheld_inr": float(div_tax_inr),
+                "net_inr": float(div_gross_inr - div_tax_inr),
+                "count": div_count,
+                "tax_count": div_tax_count,
+            },
+            "dividends": div_list,
         }
     finally:
         conn.close()

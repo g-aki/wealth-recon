@@ -22,7 +22,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `POST` | `/api/users/{user_id}/upload` | Upload `.xlsx`, `.xls`, `.pdf`, `.csv`, `.tsv`, `.txt` statements and parse immediately | Multipart form: `files[]`, `platform` (`Auto`, `Groww`, `Paytm Money`, `Zerodha`, `US Stocks`, `Bank Statement`, `CAMS`, `CDSL_CAS`, `EPF`) |
+| `POST` | `/api/users/{user_id}/upload` | Upload `.xlsx`, `.xls`, `.pdf`, `.csv`, `.tsv`, `.txt` statements and parse immediately (prompts for ticker symbol if indeterminate) | Multipart form: `files[]`, `platform` (`Auto`, `Groww`, `Paytm Money`, `Zerodha`, `US Stocks`, `Bank Statement`, `CAMS`, `CDSL_CAS`, `EPF`), `symbol_overrides` (optional JSON) |
 | `POST` | `/api/ingest/sync` | Re-sync statements from disk for a user | Query: `user_id`, `platform` (`All` or specific), `asset_type` (`All` or specific), `force_reparse` (`bool`) |
 
 ---
@@ -36,7 +36,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `GET` | `/api/transactions` | List normalized buy/sell/dividend transactions | `user_id`, `source_system`, `asset_class`, `search` |
 | `GET` | `/api/transactions/linked-mf` | Cross-source linked MF events (deduplicating Groww, Paytm, CAMS PDF, CAMS XLS) | `user_id` |
 | `GET` | `/api/fund-ledger` | Broker fund ledger entries (deposits, withdrawals, settlements) | `user_id`, `platform` (`All`, `Groww`, `Paytm Money`) |
-| `GET` | `/api/us/portfolio` | US Stocks (USD) summary, broker/symbol/asset allocation, tax lots, ESPP purchases, and historical SBI TT Buy/Sell INR equivalents | `user_id`, `rate_type` (`tt_buy` / `tt_sell`), `default_fx_rate` |
+| `GET` | `/api/us/portfolio` | Foreign Stocks summary, broker/symbol/asset allocation, tax lots, ESPP purchases, Fidelity dividends & NRA tax, and historical SBI TT Buy/Sell INR equivalents | `user_id`, `rate_type` (`tt_buy` / `tt_sell`), `default_fx_rate` |
 | `GET` | `/api/fx/rates` | List stored historical SBI TT Buy / TT Sell FX rates | `currency` (default `USD`) |
 | `POST` | `/api/fx/rates` | Upsert historical SBI TT Buy / TT Sell FX rates | JSON: `{ "currency": "USD", "source": "SBI_TT", "rates": [...] }` |
 

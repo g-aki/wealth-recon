@@ -29,8 +29,8 @@ flowchart TD
 
     subgraph Engines["Audit & Analytics Engines"]
         E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow & Return Engines (analytics.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR | EPF Transfer Audit"]
-        E3["Horizon & US Portfolio\n365-Day ST/LT Split | Calendar & Indian FY Breakdown"]
+        E2["Cashflow & Return Engines (analytics.py, fx_rates.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR | EPF Transfer Audit | SBI TT FX"]
+        E3["Horizon & Foreign Portfolio\n365-Day & 2-Yr ST/LT Split | Calendar & Indian FY Breakdown | Fidelity Dividends"]
         E4["EPF Eligibility Engine (app/epf/)\nRegulatory Registry | Service Timeline | Form 31/19/10C/10D | Sec 192A Tax"]
     end
 

@@ -62,7 +62,7 @@ def _auto_detect_platform(file_path: Path) -> Optional[str]:
         return "CDSL_CAS"
     if any(k in name for k in ("cams", "currentvaluation", "as233")):
         return "CAMS"
-    if any(k in name for k in ("schwab", "swchwab", "fidelity", "fidility", "espp")) and ext == ".csv":
+    if any(k in name for k in ("schwab", "swchwab", "fidelity", "fidility", "espp")) and ext in (".csv", ".pdf"):
         return "US Stocks"
     if any(k in name for k in ("hdfc", "idfc", "sbi_", "sbi-", "icici", "axis", "kotak", "bank")):
         return "Bank"

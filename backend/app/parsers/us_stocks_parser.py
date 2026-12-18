@@ -395,6 +395,179 @@ class UsRsuLotParser(BasePlatformParser):
         )
 
 
+class FidelityDividendPdfParser(BasePlatformParser):
+    """Parser for Fidelity NetBenefits 'Custom transaction summary' PDFs (Dividends & NRA Tax Withholding)."""
+
+    platform_name = "US Stocks"
+    folder_names = ("us stocks", "us_stocks", "us", "foreign stocks", "foreign_stocks", "fidelity")
+    supported_extensions = (".pdf",)
+
+    def can_parse(self, file_path: Path) -> bool:
+        if file_path.suffix.lower() != ".pdf":
+            return False
+        name = file_path.name.lower()
+        if any(k in name for k in ("fidelity", "fidility")):
+            return True
+        if file_path.parent.name.lower() in (*self.folder_names, "auto"):
+            try:
+                import pdfplumber
+
+                with pdfplumber.open(file_path) as pdf:
+                    first = (pdf.pages[0].extract_text() or "").lower() if pdf.pages else ""
+                return "fidelity" in first and ("dividend income" in first or "custom transaction summary" in first)
+            except Exception:
+                return False
+        return False
+
+    def parse(self, file_path: Path) -> ParsedStatement:
+        import pdfplumber
+
+        stem_match = re.match(r"^([A-Z]{2,5})[_\-\s]", file_path.stem.upper())
+        cand_sym = stem_match.group(1) if stem_match else None
+        if cand_sym in (None, "CUSTOM", "FIDEL", "NETBE", "STOCK"):
+            cand_sym = None
+        sym = cand_sym
+        txs: List[Dict[str, Any]] = []
+        dates: List[str] = []
+        period_start: Optional[str] = None
+        period_end: Optional[str] = None
+
+        date_re = re.compile(r"^[A-Za-z]{3}-\d{2}-\d{4}$")
+        amt_re = re.compile(r"^(-?)\$([\d,]+\.\d{2})$")
+
+        current_section: Optional[str] = None
+
+        with pdfplumber.open(file_path) as pdf:
+            full_text = "\n".join((p.extract_text() or "") for p in pdf.pages)
+            low_full = full_text.lower()
+            if not sym:
+                if "broadcom" in low_full or "avgo" in low_full:
+                    sym = "AVGO"
+                elif "microsoft" in low_full or "msft" in low_full:
+                    sym = "MSFT"
+                else:
+                    sym = "UNKNOWN_SYMBOL"
+            m_part = re.search(r"Participant\s+number[^:\n]*:\s*\**(\d{4})", full_text, re.I)
+            acct_tag = m_part.group(1) if m_part else re.sub(r"[^A-Z0-9]", "", file_path.stem.upper())[:8]
+
+            m_period = re.search(r"From\s+([A-Za-z]{3}-\d{2}-\d{4})\s+to\s+([A-Za-z]{3}-\d{2}-\d{4})", full_text)
+            if m_period:
+                try:
+                    period_start = datetime.strptime(m_period.group(1), "%b-%d-%Y").date().isoformat()
+                    period_end = datetime.strptime(m_period.group(2), "%b-%d-%Y").date().isoformat()
+                except ValueError:
+                    pass
+
+            row_seq = 0
+            for page in pdf.pages:
+                words = page.extract_words() or []
+                # Group words into visual lines by top coordinate (3pt tolerance)
+                lines: List[Tuple[float, List[Dict[str, Any]]]] = []
+                for w in sorted(words, key=lambda x: (x["top"], x["x0"])):
+                    if lines and abs(w["top"] - lines[-1][0]) <= 3.5:
+                        lines[-1][1].append(w)
+                    else:
+                        lines.append((w["top"], [w]))
+
+                # Track section headings across pages
+                page_date_rows: List[Tuple[float, str]] = []
+                page_amt_tokens: List[Tuple[float, str]] = []
+
+                for top, line_words in lines:
+                    line_txt = " ".join(w["text"] for w in line_words).strip()
+                    low = line_txt.lower()
+                    if low == "dividend income":
+                        current_section = "DIVIDEND"
+                        continue
+                    if low in ("nonresident alien withholding", "foreign tax paid", "us backup tax withholding"):
+                        current_section = "TAX_WITHHOLDING"
+                        continue
+                    if low in ("interest income", "stock sales"):
+                        current_section = "OTHER"
+                        continue
+
+                    if current_section not in ("DIVIDEND", "TAX_WITHHOLDING"):
+                        continue
+
+                    # Date token in left column (x0 < 120)
+                    first_w = line_words[0]
+                    if first_w["x0"] < 120 and date_re.match(first_w["text"]):
+                        page_date_rows.append((top, first_w["text"]))
+
+                    # Amount token in right column (x0 >= 420)
+                    for w in line_words:
+                        if w["x0"] >= 420 and amt_re.match(w["text"]):
+                            page_amt_tokens.append((top, w["text"]))
+
+                # Pair each date row on this page with the nearest amount token within ±14pt vertically
+                if current_section in ("DIVIDEND", "TAX_WITHHOLDING"):
+                    used_amt_indices: set[int] = set()
+                    for d_top, d_str in page_date_rows:
+                        best_idx: Optional[int] = None
+                        best_dist = 999.0
+                        for ai, (a_top, _a_str) in enumerate(page_amt_tokens):
+                            if ai in used_amt_indices:
+                                continue
+                            dist = abs(a_top - d_top)
+                            if dist <= 14.0 and dist < best_dist:
+                                best_dist = dist
+                                best_idx = ai
+                        if best_idx is None:
+                            continue
+                        used_amt_indices.add(best_idx)
+                        a_str = page_amt_tokens[best_idx][1]
+                        m_amt = amt_re.match(a_str)
+                        if not m_amt:
+                            continue
+                        sign, num_s = m_amt.groups()
+                        try:
+                            iso_dt = datetime.strptime(d_str, "%b-%d-%Y").date().isoformat()
+                        except ValueError:
+                            continue
+                        amt = _dec(num_s)
+                        if amt == 0:
+                            continue
+                        if current_section == "TAX_WITHHOLDING":
+                            # Withholding is negative in Fidelity PDF (-$36.14); positive ($0.75) is a tax refund/adjustment
+                            stored_amt = amt if sign == "-" else -amt
+                            label = "NRA Tax" if sign == "-" else "NRA Tax Adj"
+                        else:
+                            stored_amt = -amt if sign == "-" else amt
+                            label = "Dividend"
+
+                        row_seq += 1
+                        dates.append(iso_dt)
+                        txs.append(
+                            {
+                                "source_system": "Fidelity_PDF",
+                                "asset_class": "Equity",
+                                "instrument_name": f"{sym} (Fidelity {label})",
+                                "isin": None,
+                                "symbol": sym,
+                                "folio_no": None,
+                                "transaction_type": current_section,
+                                "quantity": "0",
+                                "unit_price": "0",
+                                "gross_amount": str(stored_amt.quantize(Decimal("0.01"))),
+                                "execution_date": iso_dt,
+                                "exchange": "NASDAQ",
+                                "order_status": "EXECUTED",
+                                "external_order_id": f"FID-{acct_tag}-{current_section[:3]}-{iso_dt}-{sym}-{row_seq}",
+                                "market": "US",
+                                "currency": "USD",
+                            }
+                        )
+
+        return ParsedStatement(
+            statement_type="us_dividend_pdf",
+            holdings=[],
+            transactions=txs,
+            period_start=period_start or (min(dates) if dates else None),
+            period_end=period_end or (max(dates) if dates else None),
+        )
+
+
 register_parser(UsSchwabLotsParser())
 register_parser(UsEsppPurchaseParser())
 register_parser(UsRsuLotParser())
+register_parser(FidelityDividendPdfParser())

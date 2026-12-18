@@ -43,6 +43,9 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
   const [groupBySymbol, setGroupBySymbol] = useState(false);
   const [tableExpanded, setTableExpanded] = useState(true);
+  const [divPeriodMode, setDivPeriodMode] = useState<"calendar" | "fy">("calendar");
+  const [divSymbolFilter, setDivSymbolFilter] = useState<string[]>([]);
+  const [divExpanded, setDivExpanded] = useState(true);
   const [allocView, setAllocView] = useState<"source" | "symbol" | "asset">("source");
   const [yearlyView, setYearlyView] = useState<"stock" | "total">("stock");
   const [yearlyPeriodMode, setYearlyPeriodMode] = useState<"calendar" | "fy">("calendar");
@@ -149,6 +152,72 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   }, [filteredPositions, groupBySymbol]);
 
   const posPager = usePagination(consolidatedPositions, 25);
+  const dividends = activeData?.dividends ?? [];
+  const divSymbolOptions = useMemo(() => {
+    const syms = Array.from(new Set(dividends.map((d) => d.symbol).filter(Boolean))).sort();
+    return syms.map((sym) => ({ value: sym, label: sym }));
+  }, [dividends]);
+
+  const filteredDividends = useMemo(() => {
+    if (divSymbolFilter.length === 0) return dividends;
+    return dividends.filter((d) => divSymbolFilter.includes(d.symbol));
+  }, [dividends, divSymbolFilter]);
+
+  const divSummary = useMemo(() => {
+    let grossUsd = 0;
+    let taxUsd = 0;
+    let grossInr = 0;
+    let taxInr = 0;
+    let count = 0;
+    let taxCount = 0;
+    for (const d of filteredDividends) {
+      if (d.transaction_type === "DIVIDEND") {
+        grossUsd += Number(d.amount_usd);
+        grossInr += Number(d.amount_inr);
+        count += 1;
+      } else {
+        taxUsd += Number(d.amount_usd);
+        taxInr += Number(d.amount_inr);
+        taxCount += 1;
+      }
+    }
+    return {
+      gross_usd: grossUsd,
+      tax_withheld_usd: taxUsd,
+      net_usd: grossUsd - taxUsd,
+      gross_inr: grossInr,
+      tax_withheld_inr: taxInr,
+      net_inr: grossInr - taxInr,
+      count,
+      tax_count: taxCount,
+    };
+  }, [filteredDividends]);
+
+  const divPager = usePagination(filteredDividends, 25);
+
+  const yearlyDividends = useMemo(() => {
+    const map: Record<string, { year: string; gross: number; tax: number; net: number; count: number }> = {};
+    for (const d of filteredDividends) {
+      const dt = String(d.execution_date || "");
+      if (dt.length < 7) continue;
+      const yrNum = Number(dt.slice(0, 4));
+      const moNum = Number(dt.slice(5, 7));
+      const year =
+        divPeriodMode === "fy"
+          ? `FY ${moNum >= 4 ? yrNum : yrNum - 1}-${String((moNum >= 4 ? yrNum + 1 : yrNum) % 100).padStart(2, "0")}`
+          : String(yrNum);
+      const b = (map[year] ??= { year, gross: 0, tax: 0, net: 0, count: 0 });
+      const amt = isInr ? Number(d.amount_inr) : Number(d.amount_usd);
+      if (d.transaction_type === "DIVIDEND") {
+        b.gross += amt;
+        b.count += 1;
+      } else {
+        b.tax += amt;
+      }
+      b.net = b.gross - b.tax;
+    }
+    return Object.values(map).sort((a, b) => a.year.localeCompare(b.year));
+  }, [filteredDividends, divPeriodMode, isInr]);
 
   const filteredLots = useMemo(() => {
     return lots.filter((l) => {
@@ -487,21 +556,46 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
-            <span>Horizon Split (India 2-Yr Rule)</span>
-            <Clock className="h-4 w-4 text-indigo-400" />
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400">
+              <span>Horizon Split (2-Yr Rule)</span>
+              <Clock className="h-4 w-4 text-sky-400" />
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800 flex">
+              <div
+                className="bg-emerald-500 transition-all"
+                style={{ width: `${Math.min(100, Math.max(0, s?.lt_pct ?? 0))}%` }}
+              />
+              <div
+                className="bg-amber-500 transition-all"
+                style={{ width: `${Math.min(100, Math.max(0, s?.st_pct ?? 0))}%` }}
+              />
+            </div>
           </div>
-          <div className="mt-2 text-lg font-bold text-white">
-            LT {s?.lt_pct ?? 0}% • ST {s?.st_pct ?? 0}%
+          <div className="mt-3 space-y-1 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-slate-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                LT (&gt;2y) • {s?.lt_pct ?? 0}%
+              </span>
+              <span className="font-semibold text-white tabular-nums">
+                {fmtVal(s?.lt_current_usd ?? 0, s?.lt_current_inr)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-slate-300">
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+                ST (≤2y) • {s?.st_pct ?? 0}%
+              </span>
+              <span className="font-semibold text-white tabular-nums">
+                {fmtVal(s?.st_current_usd ?? 0, s?.st_current_inr)}
+              </span>
+            </div>
+            {s?.cutoff_date && (
+              <div className="pt-0.5 text-[11px] text-slate-500">2-Yr Cutoff: {s.cutoff_date}</div>
+            )}
           </div>
-          <div className="mt-1 text-xs text-slate-400">
-            LT (&gt;2y): {fmtVal(s?.lt_current_usd ?? 0, s?.lt_current_inr)} • ST (≤2y):{" "}
-            {fmtVal(s?.st_current_usd ?? 0, s?.st_current_inr)}
-          </div>
-          {s?.cutoff_date && (
-            <div className="mt-0.5 text-[11px] text-slate-500">2-Yr Cutoff: {s.cutoff_date}</div>
-          )}
         </div>
       </section>
 
@@ -1236,6 +1330,240 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
             onPageSizeChange={subTab === "positions" ? posPager.setPageSize : lotsPager.setPageSize}
           />
         </div>
+        )}
+      </section>
+
+      {/* Fidelity Dividends & Withholding Tax Section */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Fidelity Dividends &amp; NRA Withholding Tax ({displayCurrency})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Year-wise dividend income &amp; US nonresident alien tax withheld (INR uses historical SBI TT Buy on payout date)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {divSymbolOptions.length > 0 && (
+              <MultiSelectDropdown
+                label="Symbol"
+                options={divSymbolOptions}
+                selected={divSymbolFilter}
+                onChange={setDivSymbolFilter}
+              />
+            )}
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+              <button
+                type="button"
+                onClick={() => setDivPeriodMode("calendar")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  divPeriodMode === "calendar" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Calendar Year
+              </button>
+              <button
+                type="button"
+                onClick={() => setDivPeriodMode("fy")}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  divPeriodMode === "fy" ? "bg-sky-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                FY (Apr–Mar)
+              </button>
+            </div>
+            <ExportCsvButton
+              count={filteredDividends.length}
+              onClick={() =>
+                downloadCsv("fidelity_dividends", filteredDividends, [
+                  { header: "Date", value: (d) => d.execution_date },
+                  { header: "Symbol", value: (d) => d.symbol },
+                  { header: "Type", value: (d) => d.transaction_type },
+                  { header: "Amount (USD)", value: (d) => d.amount_usd },
+                  { header: "SBI TT Buy", value: (d) => d.fx_rate },
+                  { header: "Amount (INR)", value: (d) => d.amount_inr },
+                ])
+              }
+            />
+            <CollapseToggleButton expanded={divExpanded} onToggle={() => setDivExpanded((v) => !v)} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
+              Gross Dividends Received
+            </div>
+            <div className="mt-1.5 text-2xl font-bold text-emerald-400">
+              {fmtVal(divSummary?.gross_usd ?? 0, divSummary?.gross_inr)}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">{divSummary?.count ?? 0} dividend payouts</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
+              US NRA Tax Withheld
+            </div>
+            <div className="mt-1.5 text-2xl font-bold text-amber-300">
+              {fmtVal(divSummary?.tax_withheld_usd ?? 0, divSummary?.tax_withheld_inr)}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">
+              {divSummary?.tax_count ?? 0} tax deductions
+              {(divSummary?.gross_usd ?? 0) > 0 && (
+                <> • {(((divSummary?.tax_withheld_usd ?? 0) / (divSummary?.gross_usd ?? 1)) * 100).toFixed(2)}% of Gross</>
+              )}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
+              Net Dividend Received
+            </div>
+            <div className="mt-1.5 text-2xl font-bold text-sky-400">
+              {fmtVal(divSummary?.net_usd ?? 0, divSummary?.net_inr)}
+            </div>
+            <div className="mt-1 text-xs text-slate-400">
+              After US withholding
+              {(divSummary?.gross_usd ?? 0) > 0 && (
+                <> • {(((divSummary?.net_usd ?? 0) / (divSummary?.gross_usd ?? 1)) * 100).toFixed(2)}% retained</>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {dividends.length === 0 ? (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-6 text-center text-xs text-slate-400">
+            No Fidelity dividend statements uploaded yet. Upload your Fidelity NetBenefits Custom Transaction Summary PDF under <strong>US Stocks</strong> or <strong>Auto-detect</strong>.
+          </div>
+        ) : (
+          <>
+            {yearlyDividends.length > 0 && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={yearlyDividends} margin={{ top: 10, right: 16, left: 8, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
+                      <YAxis
+                        stroke="#94a3b8"
+                        fontSize={12}
+                        tickFormatter={(v) => (isInr ? `₹${Math.round(Number(v) / 1000)}k` : `$${Number(v)}`)}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#0f172a",
+                          borderColor: "#334155",
+                          borderRadius: "0.75rem",
+                          color: "#f8fafc",
+                        }}
+                        itemStyle={{ color: "#f8fafc" }}
+                        formatter={(val: unknown, name: unknown) => [
+                          isInr ? fmtINR(Number(val)) : fmtUSD(Number(val)),
+                          String(name),
+                        ]}
+                      />
+                      <Legend wrapperStyle={{ fontSize: "12px", color: "#cbd5e1" }} />
+                      <Bar dataKey="gross" name="Gross Dividend" fill="#10b981" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="tax" name="Tax Withheld" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="net" name="Net Received" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                      <tr>
+                        <th className="pb-2.5 font-medium">Year</th>
+                        <th className="pb-2.5 text-right font-medium">Payouts</th>
+                        <th className="pb-2.5 text-right font-medium">Gross</th>
+                        <th className="pb-2.5 text-right font-medium">NRA Tax</th>
+                        <th className="pb-2.5 text-right font-medium">Tax %</th>
+                        <th className="pb-2.5 text-right font-medium">Net</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {yearlyDividends.map((y) => (
+                        <tr key={y.year} className="hover:bg-slate-800/30">
+                          <td className="py-2 font-medium text-white">{y.year}</td>
+                          <td className="py-2 text-right text-slate-300">{y.count}</td>
+                          <td className="py-2 text-right text-emerald-400">
+                            {isInr ? fmtINR(y.gross) : fmtUSD(y.gross)}
+                          </td>
+                          <td className="py-2 text-right text-amber-300">
+                            {isInr ? fmtINR(y.tax) : fmtUSD(y.tax)}
+                          </td>
+                          <td className="py-2 text-right text-slate-300">
+                            {y.gross > 0 ? `${((y.tax / y.gross) * 100).toFixed(2)}%` : "—"}
+                          </td>
+                          <td className="py-2 text-right font-semibold text-sky-400">
+                            {isInr ? fmtINR(y.net) : fmtUSD(y.net)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {divExpanded && (
+              <div className="overflow-x-auto border-t border-slate-800 pt-4">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                    <tr>
+                      <th className="pb-2.5 font-medium">Date</th>
+                      <th className="pb-2.5 font-medium">Type</th>
+                      <th className="pb-2.5 font-medium">Symbol</th>
+                      <th className="pb-2.5 text-right font-medium">Amount ({displayCurrency})</th>
+                      {isInr && <th className="pb-2.5 text-right font-medium">SBI TT Buy</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {divPager.pageItems.map((d) => (
+                      <tr key={d.id} className="hover:bg-slate-800/30">
+                        <td className="py-2 text-slate-300">{d.execution_date}</td>
+                        <td className="py-2">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                              d.transaction_type === "DIVIDEND"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-amber-500/15 text-amber-300"
+                            }`}
+                          >
+                            {d.transaction_type}
+                          </span>
+                        </td>
+                        <td className="py-2 font-medium text-white">{d.symbol}</td>
+                        <td
+                          className={`py-2 text-right font-medium ${
+                            d.transaction_type === "DIVIDEND" ? "text-emerald-400" : "text-amber-300"
+                          }`}
+                        >
+                          {d.transaction_type === "TAX_WITHHOLDING" ? "-" : ""}
+                          {fmtVal(d.amount_usd, d.amount_inr)}
+                        </td>
+                        {isInr && (
+                          <td className="py-2 text-right text-xs text-slate-400">
+                            ₹{d.fx_rate.toFixed(2)} {d.fx_date ? `(${d.fx_date})` : ""}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <TablePagination
+                  page={divPager.page}
+                  pageSize={divPager.pageSize}
+                  totalPages={divPager.totalPages}
+                  totalItems={divPager.totalItems}
+                  startIdx={divPager.startIdx}
+                  endIdx={divPager.endIdx}
+                  onPageChange={divPager.setPage}
+                  onPageSizeChange={divPager.setPageSize}
+                />
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

@@ -444,6 +444,29 @@ export interface UsPortfolioData {
   }[];
   positions: UsPosition[];
   lots: UsLot[];
+  dividends_summary?: {
+    gross_usd: number;
+    tax_withheld_usd: number;
+    net_usd: number;
+    gross_inr: number;
+    tax_withheld_inr: number;
+    net_inr: number;
+    count: number;
+    tax_count: number;
+  };
+  dividends?: Array<{
+    id: number;
+    source_system: string;
+    symbol: string;
+    instrument_name: string;
+    transaction_type: "DIVIDEND" | "TAX_WITHHOLDING";
+    execution_date: string;
+    amount_usd: number;
+    fx_rate: number;
+    fx_date: string | null;
+    fx_status: string;
+    amount_inr: number;
+  }>;
 }
 
 export interface UserProfile {

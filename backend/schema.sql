@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS consolidated_transactions (
     isin               TEXT,
     symbol             TEXT,
     folio_no           TEXT,
-    transaction_type   TEXT NOT NULL CHECK (transaction_type IN ('BUY', 'SELL')),
+    transaction_type   TEXT NOT NULL CHECK (transaction_type IN ('BUY', 'SELL', 'DIVIDEND', 'TAX_WITHHOLDING')),
     quantity           NUMERIC(20, 6) NOT NULL,
     unit_price         NUMERIC(20, 6) NOT NULL,
     gross_amount       NUMERIC(20, 2) NOT NULL,
@@ -168,6 +168,9 @@ ALTER TABLE consolidated_holdings ADD COLUMN IF NOT EXISTS market TEXT NOT NULL 
 ALTER TABLE consolidated_holdings ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'INR';
 ALTER TABLE consolidated_transactions ADD COLUMN IF NOT EXISTS market TEXT NOT NULL DEFAULT 'IN';
 ALTER TABLE consolidated_transactions ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'INR';
+
+ALTER TABLE consolidated_transactions DROP CONSTRAINT IF EXISTS consolidated_transactions_transaction_type_check;
+ALTER TABLE consolidated_transactions ADD CONSTRAINT consolidated_transactions_transaction_type_check CHECK (transaction_type IN ('BUY', 'SELL', 'DIVIDEND', 'TAX_WITHHOLDING'));
 
 CREATE TABLE IF NOT EXISTS fx_rates (
     id          BIGSERIAL PRIMARY KEY,

@@ -42,6 +42,7 @@ STATEMENT_META: Dict[str, Tuple[str, str]] = {
     "us_schwab_lots": ("US Stocks", "Stocks"),
     "us_espp_purchases": ("US Stocks", "Stocks"),
     "us_rsu_lots": ("US Stocks", "Stocks"),
+    "us_dividend_pdf": ("US Stocks", "Dividends"),
     "bank_statement": ("Bank", "Bank Ledger"),
     "epf_passbook": ("EPF", "EPF"),
 }
@@ -79,6 +80,7 @@ def ingest_directory(
     asset_type: str = "All",
     user_id: int = 1,
     explicit_files: Optional[List[Path]] = None,
+    symbol_overrides: Optional[Dict[str, str]] = None,
 ) -> List[Dict]:
     init_db(db_path)
     conn = get_connection(db_path)
@@ -165,6 +167,34 @@ def ingest_directory(
                     }
                 )
                 continue
+
+            needs_sym = any(t.get("symbol") == "UNKNOWN_SYMBOL" for t in parsed.transactions) or any(
+                l.get("symbol") == "UNKNOWN_SYMBOL" for l in parsed.us_lots
+            )
+            if needs_sym:
+                ov = (symbol_overrides or {}).get(file_path.name, "").strip().upper()
+                if not ov:
+                    results.append(
+                        {
+                            "filename": file_path.name,
+                            "status": "needs_input",
+                            "missing_field": "symbol",
+                            "statement_type": parsed.statement_type,
+                            "error": (
+                                "Could not detect stock symbol from filename or PDF content. "
+                                "Please specify the stock ticker symbol."
+                            ),
+                        }
+                    )
+                    continue
+                for coll in (parsed.transactions, parsed.holdings, parsed.us_lots):
+                    for item in coll:
+                        if item.get("symbol") == "UNKNOWN_SYMBOL":
+                            item["symbol"] = ov
+                        if isinstance(item.get("instrument_name"), str):
+                            item["instrument_name"] = item["instrument_name"].replace("UNKNOWN_SYMBOL", ov)
+                        if isinstance(item.get("external_order_id"), str):
+                            item["external_order_id"] = item["external_order_id"].replace("UNKNOWN_SYMBOL", ov)
 
             dedup_txs = []
             new_order_keys_this_file = set()

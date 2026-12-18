@@ -24,6 +24,7 @@ interface UploadResultItem {
   bank_tx_count?: number;
   epf_count?: number;
   rows_parsed?: number;
+  missing_field?: string;
   error?: string;
 }
 
@@ -41,6 +42,7 @@ export default function UserPortfolioModal({
   const [uploadUserId, setUploadUserId] = useState<number>(activeUserId);
   const [platform, setPlatform] = useState<string>("Auto");
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [symbolOverrides, setSymbolOverrides] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(false);
   const [uploadResults, setUploadResults] = useState<UploadResultItem[] | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -56,6 +58,7 @@ export default function UserPortfolioModal({
     const files = Array.from(e.target.files ?? []);
     if (files.length > 0) {
       setSelectedFiles(files);
+      setSymbolOverrides({});
       setUploadResults(null);
       setUploadError(null);
     }
@@ -69,6 +72,9 @@ export default function UserPortfolioModal({
     try {
       const form = new FormData();
       form.append("platform", platform);
+      if (Object.keys(symbolOverrides).length > 0) {
+        form.append("symbol_overrides", JSON.stringify(symbolOverrides));
+      }
       for (const f of selectedFiles) {
         form.append("files", f);
       }
@@ -81,8 +87,12 @@ export default function UserPortfolioModal({
         throw new Error(err.detail || "Upload failed");
       }
       const data = await res.json();
-      setUploadResults(data.results ?? []);
-      setSelectedFiles([]);
+      const resultsList: UploadResultItem[] = data.results ?? [];
+      setUploadResults(resultsList);
+      const needsInputNames = new Set(
+        resultsList.filter((r) => r.status === "needs_input").map((r) => r.filename)
+      );
+      setSelectedFiles((prev) => prev.filter((f) => needsInputNames.has(f.name)));
       await onUsersChanged();
       if (uploadUserId === activeUserId) {
         await onDataChanged();
@@ -296,6 +306,27 @@ export default function UserPortfolioModal({
                         </span>
                       ) : r.status === "skipped_duplicate" ? (
                         <span className="text-amber-300 shrink-0">Duplicate (already imported)</span>
+                      ) : r.status === "needs_input" ? (
+                        <div className="w-full space-y-1.5 pt-1">
+                          <div className="text-amber-300">{r.error}</div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Enter ticker symbol"
+                              value={symbolOverrides[r.filename] ?? ""}
+                              onChange={(e) =>
+                                setSymbolOverrides((prev) => ({
+                                  ...prev,
+                                  [r.filename]: e.target.value.toUpperCase(),
+                                }))
+                              }
+                              className="rounded-md border border-amber-500/50 bg-slate-900 px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                            />
+                            <span className="text-[11px] text-slate-400">
+                              Then click <strong>Upload &amp; Parse</strong> below
+                            </span>
+                          </div>
+                        </div>
                       ) : (
                         <span className="text-rose-400 break-words">{r.error || r.status}</span>
                       )}
