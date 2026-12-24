@@ -38,7 +38,10 @@ html[data-theme="light"] .bg-slate-800,
 html[data-theme="light"] .bg-slate-800\/80,
 html[data-theme="light"] .bg-slate-800\/60,
 html[data-theme="light"] .bg-slate-800\/50,
-html[data-theme="light"] .bg-slate-800\/30 {
+html[data-theme="light"] .bg-slate-800\/30,
+html[data-theme="light"] .bg-slate-700,
+html[data-theme="light"] .bg-slate-700\/60,
+html[data-theme="light"] .bg-slate-700\/50 {
   background-color: #e2e8f0 !important;
 }
 
@@ -49,16 +52,19 @@ html[data-theme="light"] .border-slate-700 {
   border-color: #cbd5e1 !important;
 }
 
-html[data-theme="light"] .divide-slate-800\/70 > :not(:last-child) {
+html[data-theme="light"] .divide-slate-800\/70 > :not(:last-child),
+html[data-theme="light"] .divide-slate-800\/60 > :not(:last-child) {
   border-color: #e2e8f0 !important;
 }
 
-html[data-theme="light"] .text-white:not(.bg-sky-600):not(.bg-sky-600 *):not(.bg-emerald-600):not(.bg-rose-600) {
+html[data-theme="light"] .text-white:not(.bg-sky-600):not(.bg-sky-600 *):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-indigo-600):not(.bg-indigo-600 *) {
   color: #0f172a !important;
 }
 
 html[data-theme="light"] .bg-sky-600,
-html[data-theme="light"] .bg-sky-600 * {
+html[data-theme="light"] .bg-sky-600 *,
+html[data-theme="light"] .bg-indigo-600,
+html[data-theme="light"] .bg-indigo-600 * {
   color: #ffffff !important;
 }
 
@@ -78,14 +84,24 @@ html[data-theme="light"] .text-slate-500 {
   color: #64748b !important;
 }
 
+html[data-theme="light"] .text-emerald-200,
 html[data-theme="light"] .text-emerald-300,
 html[data-theme="light"] .text-emerald-400 {
   color: #047857 !important;
 }
 
+html[data-theme="light"] .text-sky-200,
 html[data-theme="light"] .text-sky-300,
 html[data-theme="light"] .text-sky-400 {
   color: #0369a1 !important;
+}
+
+html[data-theme="light"] .bg-sky-500\/10 {
+  background-color: #e0f2fe !important;
+}
+
+html[data-theme="light"] .border-sky-500\/30 {
+  border-color: #7dd3fc !important;
 }
 
 html[data-theme="light"] .text-amber-200,
@@ -94,11 +110,13 @@ html[data-theme="light"] .text-amber-400 {
   color: #b45309 !important;
 }
 
+html[data-theme="light"] .text-rose-200,
 html[data-theme="light"] .text-rose-300,
 html[data-theme="light"] .text-rose-400 {
   color: #be123c !important;
 }
 
+html[data-theme="light"] .text-indigo-200,
 html[data-theme="light"] .text-indigo-300,
 html[data-theme="light"] .text-indigo-400 {
   color: #4338ca !important;

@@ -11,7 +11,13 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app.analytics import get_cashflow_reconciliation, get_epf_summary, get_xirr_analysis
+from app.analytics import (
+    get_cashflow_reconciliation,
+    get_epf_summary,
+    get_indian_capital_gains,
+    get_us_realized_capital_gains,
+    get_xirr_analysis,
+)
 from app.epf.epf_eligibility_engine import evaluate_epf_eligibility
 from app.fx_rates import get_fx_resolver, list_fx_rates, upsert_fx_rates
 from app.compare import (
@@ -24,7 +30,26 @@ from app.compare import (
     get_paytm_reconciliation,
     get_statement_timeline_coverage,
 )
+from app.corporate_actions import (
+    compute_corporate_action_reconciliation,
+    create_corporate_action,
+    list_corporate_actions,
+    update_corporate_action_status,
+)
+from app.data_quality import (
+    list_data_quality_issues,
+    run_data_quality_scan,
+    update_data_quality_issue,
+)
 from app.db import get_connection, init_db
+from app.foundation import (
+    get_consolidated_summary,
+    list_historical_prices,
+    list_instruments,
+    resolve_user_ids,
+    sync_instruments_from_holdings,
+    upsert_historical_prices,
+)
 from app.ingest import (
     DATA_DIR,
     _US_LOT_SNAPSHOT_TYPES,
@@ -632,14 +657,20 @@ def dashboard_summary(user_id: int = Query(default=1)):
 @app.get("/api/holdings")
 def list_holdings(
     user_id: int = Query(default=1),
+    user_ids: Optional[str] = Query(default=None),
     asset_class: Optional[str] = Query(default=None),
     source_system: Optional[str] = Query(default="Groww"),
     search: Optional[str] = Query(default=None),
 ):
     conn = get_connection()
     try:
-        query = "SELECT * FROM consolidated_holdings WHERE user_id = ? AND market = 'IN'"
-        params: list = [user_id]
+        try:
+            target_ids = resolve_user_ids(conn, user_id=user_id, user_ids=user_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        placeholders = ",".join("?" for _ in target_ids)
+        query = f"SELECT * FROM consolidated_holdings WHERE user_id IN ({placeholders}) AND market = 'IN'"
+        params: list = list(target_ids)
         if source_system and source_system != "All":
             query += " AND source_system = ?"
             params.append(source_system)
@@ -660,6 +691,7 @@ def list_holdings(
 @app.get("/api/transactions")
 def list_transactions(
     user_id: int = Query(default=1),
+    user_ids: Optional[str] = Query(default=None),
     asset_class: Optional[str] = Query(default=None),
     source_system: Optional[str] = Query(default="Groww"),
     transaction_type: Optional[str] = Query(default=None),
@@ -667,8 +699,13 @@ def list_transactions(
 ):
     conn = get_connection()
     try:
-        query = "SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN'"
-        params: list = [user_id]
+        try:
+            target_ids = resolve_user_ids(conn, user_id=user_id, user_ids=user_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        placeholders = ",".join("?" for _ in target_ids)
+        query = f"SELECT * FROM consolidated_transactions WHERE user_id IN ({placeholders}) AND market = 'IN'"
+        params: list = list(target_ids)
         if source_system and source_system != "All":
             query += " AND source_system = ?"
             params.append(source_system)
@@ -727,6 +764,11 @@ def holding_horizon_analysis(user_id: int = Query(default=1)):
 @app.get("/api/analytics/xirr")
 def xirr_analysis(user_id: int = Query(default=1)):
     return get_xirr_analysis(user_id=user_id)
+
+
+@app.get("/api/analytics/indian-capital-gains")
+def indian_capital_gains(user_id: int = Query(default=1)):
+    return get_indian_capital_gains(user_id=user_id)
 
 
 @app.get("/api/audit/cashflow-reconciliation")
@@ -1076,6 +1118,9 @@ def us_portfolio(
                 "tax_count": div_tax_count,
             },
             "dividends": div_list,
+            "realized_capital_gains": get_us_realized_capital_gains(
+                conn, user_id, fx, fallback_dec, rate_type=rt
+            ),
         }
     finally:
         conn.close()
@@ -1167,5 +1212,225 @@ def get_fund_ledger(
             },
             "items": filtered,
         }
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 Foundation: Instruments, Historical Prices & Consolidated Multi-User
+# ---------------------------------------------------------------------------
+
+
+class HistoricalPriceItem(BaseModel):
+    instrument_id: int
+    price_date: str
+    close_price: float
+    currency: str = "INR"
+    source: str = "MANUAL"
+
+
+class HistoricalPriceUpsertRequest(BaseModel):
+    prices: List[HistoricalPriceItem]
+
+
+@app.get("/api/instruments")
+def get_instruments(
+    search: Optional[str] = Query(default=None),
+    asset_class: Optional[str] = Query(default=None),
+    market: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        items = list_instruments(conn, search=search, asset_class=asset_class, market=market)
+        return {"items": items}
+    finally:
+        conn.close()
+
+
+@app.post("/api/instruments/sync")
+def sync_instruments(
+    user_id: int = Query(default=1),
+    user_ids: Optional[str] = Query(default="all"),
+):
+    conn = get_connection()
+    try:
+        try:
+            target_ids = resolve_user_ids(conn, user_id=user_id, user_ids=user_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        upserted = sync_instruments_from_holdings(conn, target_ids)
+        conn.commit()
+        return {"synced": upserted, "user_ids": target_ids}
+    finally:
+        conn.close()
+
+
+@app.get("/api/instruments/{instrument_id}/prices")
+def get_instrument_prices(instrument_id: int):
+    conn = get_connection()
+    try:
+        items = list_historical_prices(conn, instrument_id=instrument_id)
+        return {"items": items}
+    finally:
+        conn.close()
+
+
+@app.post("/api/prices")
+def upsert_prices(req: HistoricalPriceUpsertRequest):
+    conn = get_connection()
+    try:
+        count = upsert_historical_prices(conn, [p.model_dump() for p in req.prices])
+        conn.commit()
+        return {"upserted": count}
+    finally:
+        conn.close()
+
+
+@app.get("/api/portfolio/consolidated")
+def consolidated_portfolio(
+    user_id: int = Query(default=1),
+    user_ids: Optional[str] = Query(default="all"),
+):
+    conn = get_connection()
+    try:
+        try:
+            target_ids = resolve_user_ids(conn, user_id=user_id, user_ids=user_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return get_consolidated_summary(conn, target_ids)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Data Integrity: Corporate Actions & Unified Data-Quality Engine
+# ---------------------------------------------------------------------------
+
+
+class CorporateActionCreateRequest(BaseModel):
+    instrument_id: Optional[int] = None
+    symbol: Optional[str] = None
+    isin: Optional[str] = None
+    instrument_name: str
+    action_type: str
+    ex_date: str
+    record_date: Optional[str] = None
+    ratio_numerator: float = 1.0
+    ratio_denominator: float = 1.0
+    new_symbol: Optional[str] = None
+    new_isin: Optional[str] = None
+    cash_component: float = 0.0
+    status: str = "APPROVED"
+    source: str = "MANUAL"
+    notes: Optional[str] = None
+
+
+class CorporateActionStatusRequest(BaseModel):
+    status: str
+    notes: Optional[str] = None
+
+
+class DataQualityUpdateRequest(BaseModel):
+    status: str
+    resolution_notes: Optional[str] = None
+
+
+@app.get("/api/corporate-actions")
+def get_corporate_actions(
+    user_id: int = Query(default=1),
+    status: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        return {"items": list_corporate_actions(conn, user_id=user_id, status=status)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/corporate-actions")
+def add_corporate_action(req: CorporateActionCreateRequest, user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        try:
+            row = create_corporate_action(conn, user_id=user_id, payload=req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        conn.commit()
+        return {"item": row}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/corporate-actions/{action_id}")
+def patch_corporate_action(
+    action_id: int,
+    req: CorporateActionStatusRequest,
+    user_id: int = Query(default=1),
+):
+    conn = get_connection()
+    try:
+        try:
+            row = update_corporate_action_status(conn, user_id=user_id, action_id=action_id, status=req.status, notes=req.notes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not row:
+            raise HTTPException(status_code=404, detail="Corporate action not found")
+        conn.commit()
+        return {"item": row}
+    finally:
+        conn.close()
+
+
+@app.get("/api/corporate-actions/reconciliation")
+def corporate_actions_reconciliation(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        return compute_corporate_action_reconciliation(conn, user_id=user_id)
+    finally:
+        conn.close()
+
+
+@app.get("/api/data-quality/issues")
+def get_data_quality_issues(
+    user_id: int = Query(default=1),
+    status: Optional[str] = Query(default=None),
+    severity: Optional[str] = Query(default=None),
+):
+    conn = get_connection()
+    try:
+        return {"items": list_data_quality_issues(conn, user_id=user_id, status=status, severity=severity)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/data-quality/scan")
+def trigger_data_quality_scan(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        result = run_data_quality_scan(conn, user_id=user_id)
+        conn.commit()
+        return result
+    finally:
+        conn.close()
+
+
+@app.patch("/api/data-quality/issues/{issue_id}")
+def patch_data_quality_issue(
+    issue_id: int,
+    req: DataQualityUpdateRequest,
+    user_id: int = Query(default=1),
+):
+    conn = get_connection()
+    try:
+        try:
+            row = update_data_quality_issue(
+                conn, user_id=user_id, issue_id=issue_id, status=req.status, resolution_notes=req.resolution_notes
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not row:
+            raise HTTPException(status_code=404, detail="Data-quality issue not found")
+        conn.commit()
+        return {"item": row}
     finally:
         conn.close()

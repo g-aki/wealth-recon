@@ -9,6 +9,7 @@ from psycopg2.extras import RealDictCursor
 BASE_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = BACKEND_DIR / "schema.sql"
+MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 ENV_PATH = BACKEND_DIR / ".env"
 
 if ENV_PATH.exists():
@@ -118,11 +119,44 @@ def get_connection(_db_path: Any = None) -> PgConnection:
     return PgConnection(raw)
 
 
+def apply_migrations(conn: PgConnection) -> list[str]:
+    """Apply pending versioned SQL migrations from backend/migrations/ in sorted order."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version     TEXT PRIMARY KEY,
+            applied_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """
+    )
+    if not MIGRATIONS_DIR.exists():
+        return []
+
+    applied_rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
+    applied = {r["version"] for r in applied_rows}
+    newly_applied: list[str] = []
+
+    for mig_path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        version = mig_path.name
+        if version in applied:
+            continue
+        sql_text = mig_path.read_text(encoding="utf-8")
+        if sql_text.strip():
+            conn.executescript(sql_text)
+        conn._conn.cursor().execute(
+            "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT (version) DO NOTHING",
+            (version,),
+        )
+        newly_applied.append(version)
+    return newly_applied
+
+
 def init_db(_db_path: Any = None) -> None:
     conn = get_connection()
     try:
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         conn.executescript(schema_sql)
+        apply_migrations(conn)
 
         row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
         if row and row["cnt"] == 0:

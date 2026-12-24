@@ -13,6 +13,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  CHART_AXIS_STROKE,
+  CHART_CURSOR_FILL,
+  CHART_GRID_STROKE,
+  ChartTooltip,
+} from "../components/ChartTooltip";
 import EpfEligibilityPanel from "../components/EpfEligibilityPanel";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
@@ -27,7 +33,7 @@ interface EpfPageProps {
 }
 
 export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps) {
-  const [epfTab, setEpfTab] = useState<"overview" | "eligibility" | "audit" | "ledger">("overview");
+  const [epfTab, setEpfTab] = useState<"overview" | "eligibility" | "audit" | "ledger" | "interest">("overview");
   const [ledgerExpanded, setLedgerExpanded] = useState(true);
   const [chartView, setChartView] = useState<"fy" | "company" | "overall">("fy");
   const [chartCompanyFilter, setChartCompanyFilter] = useState<string[]>([]);
@@ -199,6 +205,14 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
             }`,
           },
           { id: "ledger", label: `Passbook Ledger (${data.entries.length})` },
+          {
+            id: "interest",
+            label: `Interest Audit${
+              data.interest_audit?.summary.pending_fys.length
+                ? ` (${data.interest_audit.summary.pending_fys.length} Pending)`
+                : ""
+            }`,
+          },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -263,17 +277,23 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartByFy} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="financial_year" stroke="#94a3b8" fontSize={12} />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_STROKE} />
+                <XAxis dataKey="financial_year" stroke={CHART_AXIS_STROKE} fontSize={12} />
                 <YAxis
-                  stroke="#94a3b8"
+                  stroke={CHART_AXIS_STROKE}
                   fontSize={12}
                   tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${(v / 1000).toFixed(0)}k`)}
                 />
                 <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
-                  itemStyle={{ color: "#f8fafc" }}
-                  formatter={(val: number) => fmtINR(val)}
+                  cursor={{ fill: CHART_CURSOR_FILL }}
+                  content={({ active, payload, label }) => (
+                    <ChartTooltip
+                      active={active}
+                      payload={payload as never}
+                      label={label}
+                      formatValue={fmtINR}
+                    />
+                  )}
                 />
                 <Legend />
                 <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
@@ -295,17 +315,23 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
                 }))}
                 margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="short_name" stroke="#94a3b8" fontSize={12} />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_STROKE} />
+                <XAxis dataKey="short_name" stroke={CHART_AXIS_STROKE} fontSize={12} />
                 <YAxis
-                  stroke="#94a3b8"
+                  stroke={CHART_AXIS_STROKE}
                   fontSize={12}
                   tickFormatter={(v) => (v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${(v / 1000).toFixed(0)}k`)}
                 />
                 <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
-                  itemStyle={{ color: "#f8fafc" }}
-                  formatter={(val: number) => fmtINR(val)}
+                  cursor={{ fill: CHART_CURSOR_FILL }}
+                  content={({ active, payload, label }) => (
+                    <ChartTooltip
+                      active={active}
+                      payload={payload as never}
+                      label={label}
+                      formatValue={fmtINR}
+                    />
+                  )}
                 />
                 <Legend />
                 <Bar dataKey="ee_contrib" name="EE Contrib" stackId="a" fill="#10b981" />
@@ -344,12 +370,19 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#f8fafc" }}
-                      itemStyle={{ color: "#f8fafc" }}
-                      formatter={(val: number) => {
-                        const pct = overallTotal > 0 ? ((val / overallTotal) * 100).toFixed(1) : "0.0";
-                        return [`${fmtINR(val)} (${pct}%)`, ""];
-                      }}
+                      content={({ active, payload }) => (
+                        <ChartTooltip
+                          active={active}
+                          payload={payload as never}
+                          formatValue={fmtINR}
+                          showTotal={false}
+                          headerRight={(items) => {
+                            const val = Number(items[0]?.value ?? 0);
+                            const pct = overallTotal > 0 ? ((val / overallTotal) * 100).toFixed(1) : "0.0";
+                            return `${pct}%`;
+                          }}
+                        />
+                      )}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -823,6 +856,199 @@ export default function EpfPage({ data, userId = 1, onOpenUpload }: EpfPageProps
         </div>
         )}
       </section>
+      )}
+
+      {/* Sub-tab: Interest Audit */}
+      {epfTab === "interest" && data.interest_audit && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="text-xs font-medium text-slate-400">Actual Credited Interest</div>
+              <div className="mt-1.5 text-xl font-bold text-emerald-400">
+                {fmtINR(data.interest_audit.summary.total_actual_interest)}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">
+                {data.interest_audit.summary.matched_fys_count} FY(s) matched exactly
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="text-xs font-medium text-slate-400">Expected (Completed FYs)</div>
+              <div className="mt-1.5 text-xl font-bold text-sky-400">
+                {fmtINR(data.interest_audit.summary.total_expected_completed)}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">
+                EPFO monthly opening-balance formula
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="text-xs font-medium text-slate-400">Pending / Uncredited Interest</div>
+              <div
+                className={`mt-1.5 text-xl font-bold ${
+                  data.interest_audit.summary.pending_interest_amount > 0
+                    ? "text-amber-300"
+                    : "text-emerald-400"
+                }`}
+              >
+                {fmtINR(data.interest_audit.summary.pending_interest_amount)}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">
+                {data.interest_audit.summary.pending_fys.length > 0
+                  ? `Missing in: ${data.interest_audit.summary.pending_fys.join(", ")}`
+                  : "No pending completed FYs"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="text-xs font-medium text-slate-400">Current FY Accrued (YTD)</div>
+              <div className="mt-1.5 text-xl font-bold text-indigo-400">
+                {fmtINR(data.interest_audit.summary.ongoing_ytd_accrued)}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">
+                Provisional accrual (credited post Mar 31)
+              </div>
+            </div>
+          </div>
+
+          {data.interest_audit.summary.pending_fys.length > 0 && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+              <div>
+                <strong>Pending Interest Detected:</strong> Completed financial year(s){" "}
+                <strong>{data.interest_audit.summary.pending_fys.join(", ")}</strong> show ₹0.00
+                interest posted in your uploaded passbooks. Based on EPFO&apos;s declared rate,
+                expected interest is{" "}
+                <strong>{fmtINR(data.interest_audit.summary.pending_interest_amount)}</strong>.
+              </div>
+            </div>
+          )}
+
+          {/* Expected vs Actual Bar Chart */}
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Expected vs Actual EPF Interest by Financial Year
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Calculated per Member ID using official historical EPFO rates on monthly opening balances
+                </p>
+              </div>
+              <ExportCsvButton
+                count={data.interest_audit.rows.length}
+                onClick={() =>
+                  downloadCsv("epf_interest_audit", data.interest_audit?.rows ?? [], [
+                    { header: "Financial Year", value: (r) => r.financial_year },
+                    { header: "EPFO Rate (%)", value: (r) => r.rate_pct },
+                    { header: "Actual Credited (INR)", value: (r) => r.actual_interest.toFixed(2) },
+                    { header: "Expected (INR)", value: (r) => r.expected_interest.toFixed(2) },
+                    { header: "Transfer-In Interest (INR)", value: (r) => r.transfer_interest.toFixed(2) },
+                    { header: "Difference (INR)", value: (r) => r.difference.toFixed(2) },
+                    { header: "Status", value: (r) => r.status },
+                    { header: "Note", value: (r) => r.note },
+                  ])
+                }
+              />
+            </div>
+
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={data.interest_audit.rows}
+                  margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_STROKE} />
+                  <XAxis dataKey="financial_year" stroke={CHART_AXIS_STROKE} fontSize={12} />
+                  <YAxis
+                    stroke={CHART_AXIS_STROKE}
+                    fontSize={12}
+                    tickFormatter={(v) =>
+                      v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${(v / 1000).toFixed(0)}k`
+                    }
+                  />
+                  <Tooltip
+                    cursor={{ fill: CHART_CURSOR_FILL }}
+                    content={({ active, payload, label }) => (
+                      <ChartTooltip
+                        active={active}
+                        payload={payload as never}
+                        label={label}
+                        formatValue={fmtINR}
+                        showPercent={false}
+                        showTotal={false}
+                        hideZero={false}
+                      />
+                    )}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                  <Bar dataKey="expected_interest" name="Expected Interest" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="actual_interest" name="Actual Credited" fill="#10b981" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          {/* FY-Wise Validation Table */}
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+            <h3 className="mb-3 text-sm font-semibold text-white">
+              FY-Wise Interest Validation Details
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="pb-2.5 font-medium">Financial Year</th>
+                    <th className="pb-2.5 text-right font-medium">EPFO Rate</th>
+                    <th className="pb-2.5 text-right font-medium">Expected</th>
+                    <th className="pb-2.5 text-right font-medium">Actual Credited</th>
+                    <th className="pb-2.5 text-right font-medium">Difference</th>
+                    <th className="pb-2.5 font-medium pl-4">Status</th>
+                    <th className="pb-2.5 font-medium">Audit Note</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {data.interest_audit.rows.map((r) => (
+                    <tr key={r.financial_year} className="hover:bg-slate-800/30">
+                      <td className="py-2.5 pr-3 font-medium text-white">{r.financial_year}</td>
+                      <td className="py-2.5 text-right text-slate-300">{r.rate_pct.toFixed(2)}%</td>
+                      <td className="py-2.5 text-right text-sky-300">{fmtINR(r.expected_interest)}</td>
+                      <td className="py-2.5 text-right font-medium text-emerald-400">
+                        {fmtINR(r.actual_interest)}
+                      </td>
+                      <td
+                        className={`py-2.5 text-right font-medium ${
+                          Math.abs(r.difference) <= 50
+                            ? "text-slate-400"
+                            : r.difference < 0
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                        }`}
+                      >
+                        {r.difference >= 0 ? `+${fmtINR(r.difference)}` : fmtINR(r.difference)}
+                      </td>
+                      <td className="py-2.5 pl-4 pr-3">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            r.status === "MATCHED"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : r.status === "PENDING_CREDIT"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : r.status === "ONGOING_FY"
+                              ? "bg-indigo-500/15 text-indigo-300"
+                              : r.status === "TRANSFER_TIMING"
+                              ? "bg-sky-500/15 text-sky-300"
+                              : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          {r.status.replace("_", " ")}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-xs text-slate-400">{r.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

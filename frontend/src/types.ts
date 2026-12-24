@@ -332,7 +332,7 @@ export interface HoldingHorizonAnalysis {
   items: HorizonItem[];
 }
 
-export type BrokerTabId = "all" | "groww" | "paytm" | "zerodha" | "cams";
+export type BrokerTabId = "all" | "groww" | "paytm" | "zerodha" | "cams" | "cdsl_cas";
 export type PageId = "all" | "brokers" | "us_stocks" | "epf" | "audit" | "transactions";
 
 export interface UsPosition {
@@ -379,6 +379,7 @@ export interface UsLot {
   gain_loss: string | number;
   gain_loss_pct: string | number | null;
   holding_period: string;
+  india_holding_period?: string;
   currency: string;
   acq_fx_rate?: number;
   acq_fx_date?: string | null;
@@ -467,6 +468,50 @@ export interface UsPortfolioData {
     fx_status: string;
     amount_inr: number;
   }>;
+  realized_capital_gains?: {
+    summary: {
+      total_stcg_usd: number;
+      total_ltcg_usd: number;
+      total_gain_usd: number;
+      total_stcg_inr: number;
+      total_ltcg_inr: number;
+      total_gain_inr: number;
+      lots_count: number;
+      unmatched_sells_count: number;
+    };
+    by_fy: {
+      financial_year: string;
+      lots_count: number;
+      stcg_usd: number;
+      ltcg_usd: number;
+      total_usd: number;
+      stcg_inr: number;
+      ltcg_inr: number;
+      total_inr: number;
+    }[];
+    realized_lots: {
+      financial_year: string;
+      symbol: string;
+      buy_date: string;
+      sell_date: string;
+      holding_days: number;
+      term: "STCG" | "LTCG";
+      quantity: number;
+      buy_usd: number;
+      sell_usd: number;
+      gain_usd: number;
+      buy_inr: number;
+      sell_inr: number;
+      gain_inr: number;
+    }[];
+    unmatched_sells: {
+      financial_year: string;
+      symbol: string;
+      sell_date: string;
+      unmatched_qty: number;
+      sell_usd: number;
+    }[];
+  };
 }
 
 export interface UserProfile {
@@ -735,6 +780,84 @@ export interface EpfSummaryData {
     unpaired_amount: number;
     missing_fys: EpfMissingFy[];
   };
+  interest_audit?: {
+    summary: {
+      total_actual_interest: number;
+      total_expected_completed: number;
+      pending_interest_amount: number;
+      pending_fys: string[];
+      matched_fys_count: number;
+      variance_fys_count: number;
+      ongoing_ytd_accrued: number;
+    };
+    rows: {
+      financial_year: string;
+      rate_pct: number;
+      actual_interest: number;
+      expected_interest: number;
+      transfer_interest: number;
+      difference: number;
+      status: "MATCHED" | "PENDING_CREDIT" | "ONGOING_FY" | "TRANSFER_TIMING" | "VARIANCE";
+      note: string;
+    }[];
+  };
+}
+
+export interface IndianCapitalGainsData {
+  summary: {
+    total_stcg: number;
+    total_ltcg: number;
+    total_realized_gain: number;
+    total_buy_cost: number;
+    total_sell_proceeds: number;
+    lots_count: number;
+    unmatched_sells_count: number;
+    unmatched_proceeds: number;
+  };
+  by_fy: {
+    financial_year: string;
+    lots_count: number;
+    stcg_gain: number;
+    ltcg_gain: number;
+    total_gain: number;
+    buy_cost: number;
+    sell_proceeds: number;
+  }[];
+  by_fy_broker: {
+    financial_year: string;
+    broker: string;
+    lots_count: number;
+    stcg_gain: number;
+    ltcg_gain: number;
+    total_gain: number;
+    buy_cost: number;
+    sell_proceeds: number;
+  }[];
+  realized_lots: {
+    financial_year: string;
+    broker: string;
+    asset_class: string;
+    instrument_name: string;
+    isin: string | null;
+    buy_date: string;
+    sell_date: string;
+    holding_days: number;
+    term: "STCG" | "LTCG";
+    quantity: number;
+    buy_value: number;
+    sell_value: number;
+    gain: number;
+  }[];
+  unmatched_sells: {
+    financial_year: string;
+    broker: string;
+    asset_class: string;
+    instrument_name: string;
+    isin: string | null;
+    sell_date: string;
+    unmatched_qty: number;
+    sell_value: number;
+  }[];
 }
 
 export interface EpfEligibilityCard {

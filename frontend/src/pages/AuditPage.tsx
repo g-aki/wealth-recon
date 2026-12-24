@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Building2, Calendar, CheckCircle2, FileSpreadsheet, Search, ShieldCheck } from "lucide-react";
+import DataIntegritySection from "../components/DataIntegritySection";
 import ExportCsvButton from "../components/ExportCsvButton";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
@@ -19,6 +20,7 @@ import {
 import { downloadCsv } from "../utils/csvExport";
 
 interface AuditPageProps {
+  userId?: number;
   comparison: ComparisonData | null;
   paytmRecon: PaytmReconciliation | null;
   timeline: TimelineCoverage | null;
@@ -31,6 +33,7 @@ interface AuditPageProps {
 }
 
 export default function AuditPage({
+  userId = 1,
   comparison,
   paytmRecon,
   timeline,
@@ -42,7 +45,7 @@ export default function AuditPage({
   growwStocksAudit,
 }: AuditPageProps) {
   const [subTab, setSubTab] = useState<
-    "timeline" | "cashflow_3way" | "cdsl_cas" | "mf_rta_audit" | "equity_fifo_audit" | "xirr_perf" | "files"
+    "timeline" | "cashflow_3way" | "cdsl_cas" | "mf_rta_audit" | "equity_fifo_audit" | "xirr_perf" | "data_integrity" | "files"
   >("timeline");
   const [mfAuditBroker, setMfAuditBroker] = useState<"groww" | "paytm">("groww");
   const [equityAuditBroker, setEquityAuditBroker] = useState<"paytm" | "groww">("paytm");
@@ -257,6 +260,7 @@ export default function AuditPage({
               { id: "mf_rta_audit", label: "RTA MF Audit (CAMS)" },
               { id: "equity_fifo_audit", label: "Equity FIFO & Ledger" },
               { id: "xirr_perf", label: "XIRR Performance" },
+              { id: "data_integrity", label: "Data Quality & Corp Actions" },
               { id: "files", label: `Imported Files (${sourceFiles.length})` },
             ].map((t) => (
               <button
@@ -467,7 +471,9 @@ export default function AuditPage({
               </>
             )}
 
-            {subTab === "files" && (
+            {subTab === "data_integrity" && <DataIntegritySection userId={userId} search={search} />}
+
+          {subTab === "files" && (
               <MultiSelectDropdown
                 label="Type"
                 options={fileTypeOptions}
@@ -1548,6 +1554,8 @@ export default function AuditPage({
               />
             </div>
           )}
+
+          {subTab === "data_integrity" && <DataIntegritySection userId={userId} search={search} />}
 
           {subTab === "files" && (
             <div className="space-y-3">

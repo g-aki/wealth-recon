@@ -13,7 +13,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  CHART_AXIS_STROKE,
+  CHART_CURSOR_FILL,
+  CHART_GRID_STROKE,
+  ChartTooltip,
+} from "../components/ChartTooltip";
 import ExportCsvButton from "../components/ExportCsvButton";
+import UsCapitalGainsSection from "../components/UsCapitalGainsSection";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtINR, fmtNum, fmtUSD } from "../types";
@@ -40,6 +47,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
   const [fxBuyInput, setFxBuyInput] = useState("92.00");
   const [fxSellInput, setFxSellInput] = useState("92.85");
   const [fxSaving, setFxSaving] = useState(false);
+  const [usTab, setUsTab] = useState<"overview" | "purchases" | "lots" | "capgains" | "dividends">("overview");
   const [subTab, setSubTab] = useState<"positions" | "lots">("positions");
   const [groupBySymbol, setGroupBySymbol] = useState(false);
   const [tableExpanded, setTableExpanded] = useState(true);
@@ -599,7 +607,36 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
         </div>
       </section>
 
+      {/* Foreign Stocks Sub-Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+        {[
+          { id: "overview", label: "Overview & Allocation" },
+          { id: "purchases", label: "Yearly Purchases" },
+          { id: "lots", label: `Holdings & Tax Lots (${lots.length})` },
+          { id: "capgains", label: "Capital Gains" },
+          { id: "dividends", label: "Dividends & Tax" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              const next = tab.id as typeof usTab;
+              setUsTab(next);
+              if (next === "lots") setSubTab("lots");
+            }}
+            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+              usTab === tab.id
+                ? "bg-sky-600 text-white shadow-sm"
+                : "border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-white"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* Allocation Chart & Breakdown (USD) */}
+      {usTab === "overview" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -651,17 +688,18 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   ))}
                 </Pie>
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0f172a",
-                    borderColor: "#334155",
-                    borderRadius: "0.75rem",
-                    color: "#f8fafc",
-                  }}
-                  itemStyle={{ color: "#f8fafc" }}
-                  formatter={(value: unknown, _name: unknown, props: { payload?: { pct?: number } }) => [
-                    `${fmtUSD(Number(value))} (${props?.payload?.pct ?? 0}%)`,
-                    "",
-                  ]}
+                  content={({ active, payload }) => (
+                    <ChartTooltip
+                      active={active}
+                      payload={payload as never}
+                      formatValue={fmtUSD}
+                      showTotal={false}
+                      headerRight={(items) => {
+                        const pct = (items[0]?.payload as { pct?: number } | undefined)?.pct;
+                        return pct !== undefined ? `${pct}%` : null;
+                      }}
+                    />
+                  )}
                 />
               </PieChart>
             </ResponsiveContainer>
@@ -706,8 +744,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </div>
         </div>
       </section>
+      )}
 
       {/* Year-Wise US Stock Purchases (Bar Chart + Table) */}
+      {usTab === "purchases" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -836,10 +876,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={yearlyChartData} margin={{ top: 10, right: 16, left: 8, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-              <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
+              <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_STROKE} />
+              <XAxis dataKey="year" stroke={CHART_AXIS_STROKE} fontSize={12} />
               <YAxis
-                stroke="#94a3b8"
+                stroke={CHART_AXIS_STROKE}
                 fontSize={12}
                 tickFormatter={(v) => {
                   const n = Number(v);
@@ -850,19 +890,19 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                 }}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "#0f172a",
-                  borderColor: "#334155",
-                  borderRadius: "0.75rem",
-                  color: "#f8fafc",
-                }}
-                itemStyle={{ color: "#f8fafc" }}
-                formatter={(value: unknown, name: unknown) => [
-                  isInr ? fmtINR(Number(value)) : fmtUSD(Number(value)),
-                  String(name),
-                ]}
+                cursor={{ fill: CHART_CURSOR_FILL }}
+                content={({ active, payload, label }) => (
+                  <ChartTooltip
+                    active={active}
+                    payload={payload as never}
+                    label={label}
+                    formatValue={(v) => (isInr ? fmtINR(v) : fmtUSD(v))}
+                    showPercent={yearlyView !== "total"}
+                    showTotal={yearlyView !== "total"}
+                  />
+                )}
               />
-              <Legend wrapperStyle={{ fontSize: "12px", color: "#cbd5e1" }} />
+              <Legend wrapperStyle={{ fontSize: "12px" }} />
               {yearlyView === "total" ? (
                 <>
                   <Bar dataKey="Cost Basis" fill="#38bdf8" radius={[4, 4, 0, 0]} />
@@ -1023,8 +1063,10 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           )}
         </div>
       </section>
+      )}
 
       {/* Positions & Tax Lots Section */}
+      {usTab === "lots" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
@@ -1332,8 +1374,15 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
         </div>
         )}
       </section>
+      )}
+
+      {/* Capital Gains Section */}
+      {usTab === "capgains" && data && (
+        <UsCapitalGainsSection data={data} displayCurrency={displayCurrency} />
+      )}
 
       {/* Fidelity Dividends & Withholding Tax Section */}
+      {usTab === "dividends" && (
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1441,27 +1490,27 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                 <div className="h-60 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={yearlyDividends} margin={{ top: 10, right: 16, left: 8, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
+                      <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_STROKE} />
+                      <XAxis dataKey="year" stroke={CHART_AXIS_STROKE} fontSize={12} />
                       <YAxis
-                        stroke="#94a3b8"
+                        stroke={CHART_AXIS_STROKE}
                         fontSize={12}
                         tickFormatter={(v) => (isInr ? `₹${Math.round(Number(v) / 1000)}k` : `$${Number(v)}`)}
                       />
                       <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#0f172a",
-                          borderColor: "#334155",
-                          borderRadius: "0.75rem",
-                          color: "#f8fafc",
-                        }}
-                        itemStyle={{ color: "#f8fafc" }}
-                        formatter={(val: unknown, name: unknown) => [
-                          isInr ? fmtINR(Number(val)) : fmtUSD(Number(val)),
-                          String(name),
-                        ]}
+                        cursor={{ fill: CHART_CURSOR_FILL }}
+                        content={({ active, payload, label }) => (
+                          <ChartTooltip
+                            active={active}
+                            payload={payload as never}
+                            label={label}
+                            formatValue={(v) => (isInr ? fmtINR(v) : fmtUSD(v))}
+                            showPercent={false}
+                            showTotal={false}
+                          />
+                        )}
                       />
-                      <Legend wrapperStyle={{ fontSize: "12px", color: "#cbd5e1" }} />
+                      <Legend wrapperStyle={{ fontSize: "12px" }} />
                       <Bar dataKey="gross" name="Gross Dividend" fill="#10b981" radius={[4, 4, 0, 0]} />
                       <Bar dataKey="tax" name="Tax Withheld" fill="#f59e0b" radius={[4, 4, 0, 0]} />
                       <Bar dataKey="net" name="Net Received" fill="#38bdf8" radius={[4, 4, 0, 0]} />
@@ -1566,6 +1615,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
           </>
         )}
       </section>
+      )}
     </div>
   );
 }

@@ -10,8 +10,8 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 flowchart TD
     UI["React + Vite + Tailwind UI (frontend/)\nLight/Dark Theme | Wealth Overview | Indian Brokers Hub | Foreign Stocks | EPF | Audit & Recon | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
 
-    subgraph Ingestion["Pluggable Ingestion Pipeline"]
-        API -->|/api/users/id/upload & /api/ingest/sync| ING["ingest_directory (ingest.py)"]
+    subgraph Ingestion["Pluggable Two-Step Ingestion Pipeline"]
+        API -->|"/upload/preview, /upload/commit & /ingest/sync"| ING["ingest.py (preview_staged_file & persist_parsed_statement)"]
         ING --> REG["Parser Registry (parsers/base.py)"]
         REG --> P1["GrowwParser (groww_xlsx.py)"]
         REG --> P2["PaytmParser (paytm_parser.py)"]
@@ -29,7 +29,7 @@ flowchart TD
 
     subgraph Engines["Audit & Analytics Engines"]
         E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow & Return Engines (analytics.py, fx_rates.py)\n3-Way Bank-Broker-Holdings | Newton-Raphson XIRR | EPF Transfer Audit | SBI TT FX"]
+        E2["Cashflow, Capital Gains & Return Engines (analytics.py, fx_rates.py)\n3-Way Bank Audit | Indian & US FIFO Capital Gains | XIRR | EPF Transfer & Interest Audits | SBI TT FX"]
         E3["Horizon & Foreign Portfolio\n365-Day & 2-Yr ST/LT Split | Calendar & Indian FY Breakdown | Fidelity Dividends"]
         E4["EPF Eligibility Engine (app/epf/)\nRegulatory Registry | Service Timeline | Form 31/19/10C/10D | Sec 192A Tax"]
     end
@@ -165,13 +165,14 @@ erDiagram
 
 ---
 
-## 3. Pluggable Parser & Ingestion Flow
+## 3. Pluggable Parser & Two-Step Ingestion Flow
 
 1. **Isolation Contract:** Every parser subclasses `BasePlatformParser` (`backend/app/parsers/base.py`) and registers itself via `register_parser(...)`. Adding a new broker or bank requires zero changes to existing parsers.
 2. **Parser Resolution (`resolve_parser`):**
    - **Folder Match:** Matches `file_path.parent.name` against each parser's `folder_names` + `supported_extensions`.
    - **Auto-Detect Fallback:** For files uploaded under `Auto/`, inspects filename signatures and falls back to probing parsers supporting the file extension.
-3. **Idempotent Re-Sync:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped unless `force_reparse=True` is requested (scoped by platform or asset type).
+3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows and warnings (e.g., missing ticker symbols or superseded lot counts) via `/upload/preview`, and persist edited rows only on `/upload/commit` (or delete staging on discard).
+4. **Idempotent Re-Sync & Snapshot Replacement:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped, while updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) automatically supersede prior lots for matching `(source_system, broker_platform, symbol, share_source)` keys without double-counting.
 
 ---
 
@@ -195,9 +196,14 @@ flowchart LR
 
 ## 5. Frontend Architecture (`frontend/src/`)
 
-- **Top-Level Navigation (`components/PageNav.tsx`, `App.tsx`):** 6 domain tabs (`Wealth Overview`, `Indian Brokers`, `US Stocks (USD)`, `EPF & Retirement`, `Audit & Recon`, `Transactions`) plus a persistent user-profile switcher, statement upload modal, scoped re-sync menu, and Light/Dark theme toggle (`localStorage: wealth_recon_theme` + `html[data-theme="light"]` in `index.css`).
-- **Scalable Broker Hub (`pages/IndianBrokersHub.tsx`):** Driven by a declarative `BROKER_REGISTRY` (`All Brokers` default, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`) so new brokers can be added without modifying top-level navigation.
+- **Top-Level Navigation (`components/PageNav.tsx`, `App.tsx`):** 6 domain tabs (`Wealth Overview`, `Indian Brokers`, `Foreign Stocks`, `EPF & Retirement`, `Audit & Recon`, `Transactions`) plus a persistent user-profile switcher, two-step review upload modal (`UserPortfolioModal.tsx`), scoped re-sync menu, and Light/Dark theme toggle (`localStorage: wealth_recon_theme` + `html[data-theme="light"]` in `index.css`).
+- **Scalable Broker Hub (`pages/IndianBrokersHub.tsx`):** Driven by a declarative `BROKER_REGISTRY` (`All Brokers`, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`, `CDSL CAS`) with dedicated sub-tabs (`Holdings & Overview`, `Yearly Purchases`, `Capital Gains (FIFO)`).
+- **Tabbed Domain Views (`UsStocksPage.tsx`, `EpfPage.tsx`):**
+  - `UsStocksPage.tsx`: `Overview & Allocation`, `Yearly Purchases`, `Holdings & Tax Lots`, `Capital Gains` (Unrealized + FIFO Realized in USD/INR), `Dividends & Tax`.
+  - `EpfPage.tsx`: `Overview & Charts`, `Withdrawal Eligibility`, `Transfer Audit`, `Passbook Ledger`, `Interest Audit`.
 - **Shared UI Primitives (`components/`):**
+  - `ChartTooltip.tsx`: Theme-aware Recharts tooltip with `%` share, period totals, and shared Light/Dark grid/cursor constants.
+  - `IndianYearlyPurchasesSection.tsx` & `IndianCapitalGainsSection.tsx` / `UsCapitalGainsSection.tsx`: Reusable FY/Calendar purchase analytics (Buys/Sells/Net) and FIFO STCG/LTCG views.
   - `TablePagination.tsx`: `usePagination(items, 25)`, `<TablePagination />` (`10 / 25 / 50 / 100 / 250` rows/page), and `<CollapseToggleButton />` (`Expand` / `Close`) across all listing tables.
   - `MultiSelectDropdown.tsx` & `ExportCsvButton.tsx`: Uniform checkbox filters and RFC-4180 filtered CSV export.
   - `AssetAllocationSection.tsx` & `HoldingHorizonCard.tsx`: Recharts visualizations with consistent `sky-600` active states and `tabular-nums` typography.

@@ -22,7 +22,10 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `POST` | `/api/users/{user_id}/upload` | Upload `.xlsx`, `.xls`, `.pdf`, `.csv`, `.tsv`, `.txt` statements and parse immediately (prompts for ticker symbol if indeterminate) | Multipart form: `files[]`, `platform` (`Auto`, `Groww`, `Paytm Money`, `Zerodha`, `US Stocks`, `Bank Statement`, `CAMS`, `CDSL_CAS`, `EPF`), `symbol_overrides` (optional JSON) |
+| `POST` | `/api/users/{user_id}/upload/preview` | Stage uploaded files and return parsed rows & warnings for user review/editing before DB commit | Multipart form: `files[]`, `platform`, `symbol_overrides` (optional JSON) |
+| `POST` | `/api/users/{user_id}/upload/commit` | Commit user-reviewed (and optionally edited) staged statements into PostgreSQL | JSON: `{ "batch_id": string, "platform": string, "approved_files": [...] }` |
+| `DELETE` | `/api/users/{user_id}/upload/preview/{batch_id}` | Discard a staged upload batch without importing | Path: `user_id`, `batch_id` |
+| `POST` | `/api/users/{user_id}/upload` | Direct upload & parse without staging review (legacy/scripted) | Multipart form: `files[]`, `platform`, `symbol_overrides` (optional JSON) |
 | `POST` | `/api/ingest/sync` | Re-sync statements from disk for a user | Query: `user_id`, `platform` (`All` or specific), `asset_type` (`All` or specific), `force_reparse` (`bool`) |
 
 ---
@@ -32,11 +35,11 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | Method | Endpoint | Description | Query Parameters |
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary` | Deduplicated India INR KPIs, asset & platform allocation, cash balances, and imported `source_files` | `user_id` |
-| `GET` | `/api/holdings` | List holdings across all or filtered source systems | `user_id`, `source_system` (`All`, `Groww`, `Paytm_PDF`, `Zerodha`, `CAMS_PDF`, `CDSL_CAS`), `asset_class` (`All` or specific) |
-| `GET` | `/api/transactions` | List normalized buy/sell/dividend transactions | `user_id`, `source_system`, `asset_class`, `search` |
+| `GET` | `/api/holdings` | List holdings across all or filtered source systems | `user_id`, `user_ids` (optional comma-separated or `all`), `source_system` (`All`, `Groww`, `Paytm_PDF`, `Zerodha`, `CAMS_PDF`, `CDSL_CAS`), `asset_class` (`All` or specific) |
+| `GET` | `/api/transactions` | List normalized buy/sell/dividend transactions | `user_id`, `user_ids` (optional comma-separated or `all`), `source_system`, `asset_class`, `search` |
 | `GET` | `/api/transactions/linked-mf` | Cross-source linked MF events (deduplicating Groww, Paytm, CAMS PDF, CAMS XLS) | `user_id` |
 | `GET` | `/api/fund-ledger` | Broker fund ledger entries (deposits, withdrawals, settlements) | `user_id`, `platform` (`All`, `Groww`, `Paytm Money`) |
-| `GET` | `/api/us/portfolio` | Foreign Stocks summary, broker/symbol/asset allocation, tax lots, ESPP purchases, Fidelity dividends & NRA tax, and historical SBI TT Buy/Sell INR equivalents | `user_id`, `rate_type` (`tt_buy` / `tt_sell`), `default_fx_rate` |
+| `GET` | `/api/us/portfolio` | Foreign Stocks summary, broker/symbol/asset allocation, tax lots, ESPP purchases, Fidelity dividends & NRA tax, realized FIFO capital gains, and historical SBI TT Buy/Sell INR equivalents | `user_id`, `rate_type` (`tt_buy` / `tt_sell`), `default_fx_rate` |
 | `GET` | `/api/fx/rates` | List stored historical SBI TT Buy / TT Sell FX rates | `currency` (default `USD`) |
 | `POST` | `/api/fx/rates` | Upsert historical SBI TT Buy / TT Sell FX rates | JSON: `{ "currency": "USD", "source": "SBI_TT", "rates": [...] }` |
 
@@ -62,6 +65,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | --- | --- | --- | --- |
 | `GET` | `/api/analytics/holding-horizon` | Dynamic 365-day Short-Term (`< 1 Yr`) vs. Long-Term (`>= 1 Yr`) FIFO horizon breakdown across All, Groww, Paytm Money, and Zerodha | `user_id` |
 | `GET` | `/api/analytics/xirr` | Newton-Raphson Cashflow XIRR for India INR (consolidated, per-platform, per-holding) and US USD portfolios | `user_id` |
+| `GET` | `/api/analytics/indian-capital-gains` | FIFO realized STCG/LTCG by Indian Financial Year across Groww, Paytm Money, and Zerodha (plus unmatched sell flags) | `user_id` |
 
 ---
 
@@ -69,6 +73,34 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `GET` | `/api/epf/summary` | Consolidated EPF corpus, employer & FY breakdowns, deduplicated ledger entries, transfer reconciliation audit, and missing FY coverage | Query: `user_id` |
+| `GET` | `/api/epf/summary` | Consolidated EPF corpus, employer & FY breakdowns, deduplicated ledger entries, transfer reconciliation audit, missing FY coverage, and FY-wise EPF Interest Audit | Query: `user_id` |
 | `GET` | `/api/epf/eligibility` | Evaluate EPF/EPS withdrawal, pension, and Section 192A tax eligibility using default passbook-derived inputs | Query: `user_id`, `calculation_date` (optional `YYYY-MM-DD`) |
 | `POST` | `/api/epf/eligibility` | Evaluate Form 31, Form 19, Form 10C (Table D), Form 10D, and Section 192A tax eligibility with custom calculation date & member declarations | JSON: `{ "user_id": int, "calculation_date"?: string, "declarations": object }` |
+
+
+---
+
+## 7. Canonical Instruments, Historical Prices & Consolidated Rollup
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/instruments` | List canonical instruments from `instrument_master` | Query: `search`, `asset_class`, `market` |
+| `POST` | `/api/instruments/sync` | Idempotently populate `instrument_master` from holdings & US lots | Query: `user_id`, `user_ids` (default `all`) |
+| `GET` | `/api/instruments/{instrument_id}/prices` | List stored historical prices for an instrument | Path: `instrument_id` |
+| `POST` | `/api/prices` | Upsert historical prices (`MANUAL`, `CSV_IMPORT`, `STATEMENT`) | JSON: `{ "prices": [{ "instrument_id": int, "price_date": string, "close_price": float, "currency"?: string, "source"?: string }] }` |
+| `GET` | `/api/portfolio/consolidated` | Multi-user consolidated wealth rollup across India INR, US USD, and EPF | Query: `user_id`, `user_ids` (default `all`) |
+
+
+---
+
+## 8. Corporate Actions & Unified Data-Quality Engine
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/corporate-actions` | List corporate actions for a user | Query: `user_id`, `status` |
+| `POST` | `/api/corporate-actions` | Create a corporate action (`SPLIT`, `BONUS`, `RIGHTS`, `MERGER`, `DEMERGER`, etc.) | Query: `user_id`; JSON body |
+| `PATCH` | `/api/corporate-actions/{action_id}` | Update corporate action status (`APPROVED`, `REJECTED`, `PENDING_APPROVAL`) | Query: `user_id`; JSON: `{ "status": string, "notes"?: string }` |
+| `GET` | `/api/corporate-actions/reconciliation` | Compute corporate-action-adjusted quantities vs. reported holdings | Query: `user_id` |
+| `GET` | `/api/data-quality/issues` | List persisted data-quality issues | Query: `user_id`, `status`, `severity` |
+| `POST` | `/api/data-quality/scan` | Run deterministic anomaly & coverage scan and persist issues | Query: `user_id` |
+| `PATCH` | `/api/data-quality/issues/{issue_id}` | Acknowledge or resolve a data-quality issue | Query: `user_id`; JSON: `{ "status": string, "resolution_notes"?: string }` |

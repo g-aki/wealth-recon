@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
-import { Building2, FileCheck2, Layers, Search, TrendingUp } from "lucide-react";
+import { Building2, FileCheck2, Layers, Search, ShieldCheck, TrendingUp } from "lucide-react";
+import AssetAllocationSection, { computeAllocation } from "../components/AssetAllocationSection";
 import ExportCsvButton from "../components/ExportCsvButton";
+import IndianCapitalGainsSection from "../components/IndianCapitalGainsSection";
+import IndianYearlyPurchasesSection from "../components/IndianYearlyPurchasesSection";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import { CollapseToggleButton, TablePagination, usePagination } from "../components/TablePagination";
 import {
@@ -10,6 +13,7 @@ import {
   GrowwStocksAudit,
   Holding,
   HoldingHorizonAnalysis,
+  IndianCapitalGainsData,
   PaytmMfAudit,
   PaytmReconciliation,
   Transaction,
@@ -18,6 +22,7 @@ import {
 } from "../types";
 import { downloadCsv } from "../utils/csvExport";
 import CamsPage from "./CamsPage";
+import CdslCasPage from "./CdslCasPage";
 import GrowwPage from "./GrowwPage";
 import PaytmPage from "./PaytmPage";
 import ZerodhaPage from "./ZerodhaPage";
@@ -35,6 +40,7 @@ interface IndianBrokersHubProps {
   paytmMfAudit: PaytmMfAudit | null;
   paytmRecon: PaytmReconciliation | null;
   horizon: HoldingHorizonAnalysis | null;
+  indianCapGains?: IndianCapitalGainsData | null;
 }
 
 interface BrokerDescriptor {
@@ -86,6 +92,13 @@ const BROKER_REGISTRY: BrokerDescriptor[] = [
     icon: FileCheck2,
     countFor: (hs) => hs.filter((h) => h.source_system === "CAMS_PDF").length,
   },
+  {
+    id: "cdsl_cas",
+    label: "CDSL CAS",
+    subtitle: "Depository Stocks, ETFs & MFs",
+    icon: ShieldCheck,
+    countFor: (hs) => hs.filter((h) => h.source_system === "CDSL_CAS" && Number(h.quantity) > 0).length,
+  },
 ];
 
 export default function IndianBrokersHub({
@@ -101,11 +114,13 @@ export default function IndianBrokersHub({
   paytmMfAudit,
   paytmRecon,
   horizon,
+  indianCapGains = null,
 }: IndianBrokersHubProps) {
   const [search, setSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState<string[]>([]);
   const [assetFilter, setAssetFilter] = useState<string[]>([]);
   const [holdingsExpanded, setHoldingsExpanded] = useState(true);
+  const [brokerSectionTab, setBrokerSectionTab] = useState<"overview" | "purchases" | "capgains">("overview");
 
   const allPrimaryHoldings = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -133,12 +148,16 @@ export default function IndianBrokersHub({
     [allPrimaryHoldings]
   );
   const totalPnl = totalCur - totalInv;
+  const allBrokerAllocation = useMemo(
+    () => computeAllocation(allPrimaryHoldings),
+    [allPrimaryHoldings]
+  );
   const holdingsPager = usePagination(allPrimaryHoldings, 25);
 
   return (
     <div className="space-y-6">
       {/* Scalable Broker Selector Bar */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {BROKER_REGISTRY.map((b) => {
           const Icon = b.icon;
           const count = b.countFor(holdings);
@@ -175,7 +194,31 @@ export default function IndianBrokersHub({
         })}
       </div>
 
-      {activeBroker === "all" && (
+      {/* Indian Brokers Section Sub-Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+        {[
+          { id: "overview", label: "Holdings & Overview" },
+          { id: "purchases", label: "Yearly Purchases" },
+          ...(activeBroker !== "cams" && activeBroker !== "cdsl_cas"
+            ? [{ id: "capgains", label: "Capital Gains (FIFO)" }]
+            : []),
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setBrokerSectionTab(tab.id as typeof brokerSectionTab)}
+            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+              brokerSectionTab === tab.id
+                ? "bg-sky-600 text-white shadow-sm"
+                : "border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-white"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {brokerSectionTab === "overview" && activeBroker === "all" && (
         <div className="space-y-6">
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
@@ -205,6 +248,11 @@ export default function IndianBrokersHub({
               </div>
             </div>
           </section>
+
+          <AssetAllocationSection
+            allocation={allBrokerAllocation}
+            title="All Indian Brokers Asset Breakdown"
+          />
 
           <section className="rounded-xl border border-slate-800 bg-slate-900/60">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
@@ -319,7 +367,7 @@ export default function IndianBrokersHub({
         </div>
       )}
 
-      {activeBroker === "groww" && (
+      {brokerSectionTab === "overview" && activeBroker === "groww" && (
         <GrowwPage
           holdings={holdings}
           transactions={transactions}
@@ -331,7 +379,7 @@ export default function IndianBrokersHub({
         />
       )}
 
-      {activeBroker === "paytm" && (
+      {brokerSectionTab === "overview" && activeBroker === "paytm" && (
         <PaytmPage
           holdings={holdings}
           transactions={transactions}
@@ -343,11 +391,25 @@ export default function IndianBrokersHub({
         />
       )}
 
-      {activeBroker === "zerodha" && (
+      {brokerSectionTab === "overview" && activeBroker === "zerodha" && (
         <ZerodhaPage holdings={holdings} transactions={transactions} horizon={horizon} />
       )}
 
-      {activeBroker === "cams" && <CamsPage holdings={holdings} transactions={transactions} />}
+      {brokerSectionTab === "overview" && activeBroker === "cams" && (
+        <CamsPage holdings={holdings} transactions={transactions} />
+      )}
+
+      {brokerSectionTab === "overview" && activeBroker === "cdsl_cas" && (
+        <CdslCasPage holdings={holdings} transactions={transactions} />
+      )}
+
+      {brokerSectionTab === "purchases" && (
+        <IndianYearlyPurchasesSection activeBroker={activeBroker} transactions={transactions} />
+      )}
+
+      {brokerSectionTab === "capgains" && activeBroker !== "cams" && activeBroker !== "cdsl_cas" && (
+        <IndianCapitalGainsSection activeBroker={activeBroker} data={indianCapGains} />
+      )}
     </div>
   );
 }

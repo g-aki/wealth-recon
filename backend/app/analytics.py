@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from datetime import date
 from decimal import Decimal
 import re
@@ -668,6 +669,203 @@ def get_cashflow_reconciliation(user_id: int = 1) -> Dict[str, Any]:
         conn.close()
 
 
+_EPFO_INTEREST_RATES: Dict[str, float] = {
+    "FY 2012-13": 8.50,
+    "FY 2013-14": 8.75,
+    "FY 2014-15": 8.75,
+    "FY 2015-16": 8.80,
+    "FY 2016-17": 8.65,
+    "FY 2017-18": 8.55,
+    "FY 2018-19": 8.65,
+    "FY 2019-20": 8.50,
+    "FY 2020-21": 8.50,
+    "FY 2021-22": 8.10,
+    "FY 2022-23": 8.15,
+    "FY 2023-24": 8.25,
+    "FY 2024-25": 8.25,
+    "FY 2025-26": 8.25,
+    "FY 2026-27": 8.25,
+}
+
+
+def _fy_month_index(fy: str, tx_date: str) -> int:
+    try:
+        y = int(tx_date[:4])
+        m = int(tx_date[5:7])
+        fy_start = int(fy[3:7])
+        return max(0, min(11, (y - fy_start) * 12 + (m - 4)))
+    except Exception:
+        return 0
+
+
+def _compute_epf_interest_audit(entries: List[Dict[str, Any]], as_of: date) -> Dict[str, Any]:
+    """Validate credited EPF interest per FY against EPFO's monthly opening-balance formula."""
+    if not entries:
+        return {
+            "summary": {
+                "total_actual_interest": 0.0,
+                "total_expected_completed": 0.0,
+                "pending_interest_amount": 0.0,
+                "pending_fys": [],
+                "matched_fys_count": 0,
+                "variance_fys_count": 0,
+                "ongoing_ytd_accrued": 0.0,
+            },
+            "rows": [],
+        }
+
+    cur_fy_start = as_of.year if as_of.month >= 4 else as_of.year - 1
+    cur_fy = f"FY {cur_fy_start}-{(cur_fy_start + 1) % 100:02d}"
+    cur_month_idx = (as_of.year - cur_fy_start) * 12 + (as_of.month - 4)
+
+    # Map sending Member ID -> earliest principal TRANSFER_IN date on receiving account
+    # so mid-year transfers don't double-count the 1-month settlement overlap.
+    tr_in_date_by_old_mid: Dict[str, str] = {}
+    by_mid: Dict[str, List[Dict[str, Any]]] = {}
+    for e in entries:
+        by_mid.setdefault(e["member_id"], []).append(e)
+        if e["tx_type"] == "TRANSFER_IN" and "INTEREST" not in e["particulars"].upper():
+            m_old = re.search(r"Old\s*Member\s*Id[-\s]*:\s*([A-Z0-9/\-]+)", e["particulars"], re.I)
+            if m_old:
+                old_mid = m_old.group(1).strip()
+                dt = e["transaction_date"]
+                if old_mid not in tr_in_date_by_old_mid or dt < tr_in_date_by_old_mid[old_mid]:
+                    tr_in_date_by_old_mid[old_mid] = dt
+
+    all_fys = sorted({e["financial_year"] for e in entries})
+    fy_agg: Dict[str, Dict[str, Any]] = {
+        fy: {
+            "actual_interest": 0.0,
+            "transfer_interest": 0.0,
+            "expected_interest": 0.0,
+            "has_transfer_event": False,
+        }
+        for fy in all_fys
+    }
+
+    for mid, m_entries in by_mid.items():
+        m_fys = sorted({e["financial_year"] for e in m_entries})
+        bal = 0.0
+        for fy in m_fys:
+            rate = _EPFO_INTEREST_RATES.get(fy, 8.25)
+            monthly_net = [0.0] * 12
+            actual_int = 0.0
+            tr_int = 0.0
+            has_transfer = False
+            for e in m_entries:
+                if e["financial_year"] != fy:
+                    continue
+                if e["tx_type"] == "INTEREST":
+                    actual_int += e["ee_deposit"] + e["er_deposit"]
+                    continue
+                if e["tx_type"] in ("TRANSFER_IN", "TRANSFER_OUT"):
+                    has_transfer = True
+                if e["tx_type"] == "TRANSFER_IN" and "INTEREST" in e["particulars"].upper():
+                    tr_int += e["ee_deposit"] + e["er_deposit"]
+                tx_dt = e["transaction_date"]
+                if e["tx_type"] == "TRANSFER_OUT" and mid in tr_in_date_by_old_mid:
+                    if tr_in_date_by_old_mid[mid] < tx_dt:
+                        tx_dt = tr_in_date_by_old_mid[mid]
+                idx = _fy_month_index(fy, tx_dt)
+                net = (e["ee_deposit"] + e["er_deposit"]) - (e["ee_withdrawal"] + e["er_withdrawal"])
+                monthly_net[idx] += net
+
+            months_to_accrue = (
+                max(0, min(12, cur_month_idx + 1)) if fy == cur_fy else 12
+            )
+            exp = 0.0
+            for m in range(12):
+                if m < months_to_accrue and bal > 0:
+                    exp += bal * (rate / 1200.0)
+                bal += monthly_net[m]
+                if -1.0 < bal < 1.0:
+                    bal = 0.0
+            if fy == cur_fy:
+                bal += actual_int
+            else:
+                bal += actual_int if actual_int > 0 else exp
+
+            fy_agg[fy]["actual_interest"] += actual_int
+            fy_agg[fy]["transfer_interest"] += tr_int
+            fy_agg[fy]["expected_interest"] += exp
+            if has_transfer:
+                fy_agg[fy]["has_transfer_event"] = True
+
+    rows: List[Dict[str, Any]] = []
+    pending_fys: List[str] = []
+    pending_amt = 0.0
+    total_actual = 0.0
+    total_exp_completed = 0.0
+    matched_count = 0
+    variance_count = 0
+    ongoing_ytd = 0.0
+
+    for fy in all_fys:
+        rate = _EPFO_INTEREST_RATES.get(fy, 8.25)
+        a = fy_agg[fy]
+        actual = round(a["actual_interest"], 2)
+        expected = round(a["expected_interest"], 2)
+        tr_int = round(a["transfer_interest"], 2)
+        diff = round(actual - expected, 2)
+        is_ongoing = fy == cur_fy
+
+        total_actual += actual
+        if is_ongoing:
+            ongoing_ytd += expected
+            status = "ONGOING_FY"
+            note = f"Current ongoing FY — provisional YTD interest accrued through {as_of.strftime('%b %Y')}."
+        elif actual == 0.0 and expected >= 10.0:
+            total_exp_completed += expected
+            status = "PENDING_CREDIT"
+            pending_fys.append(fy)
+            pending_amt += expected
+            note = f"FY interest ({rate:.2f}%) not yet credited in uploaded passbook."
+        elif abs(diff) <= 50.0:
+            total_exp_completed += expected
+            status = "MATCHED"
+            matched_count += 1
+            note = "Matches EPFO monthly opening-balance formula."
+        elif a["has_transfer_event"]:
+            total_exp_completed += expected
+            status = "TRANSFER_TIMING"
+            note = (
+                f"Mid-year EPF transfer settlement timing (₹{tr_int:,.2f} interest settled via Transfer-In)."
+                if tr_int > 0
+                else "Mid-year EPF transfer settlement timing between old and new Member IDs."
+            )
+        else:
+            total_exp_completed += expected
+            status = "VARIANCE"
+            variance_count += 1
+            note = "Difference between passbook interest and expected monthly calculation."
+
+        rows.append(
+            {
+                "financial_year": fy,
+                "rate_pct": rate,
+                "actual_interest": actual,
+                "expected_interest": expected,
+                "transfer_interest": tr_int,
+                "difference": diff,
+                "status": status,
+                "note": note,
+            }
+        )
+
+    return {
+        "summary": {
+            "total_actual_interest": round(total_actual, 2),
+            "total_expected_completed": round(total_exp_completed, 2),
+            "pending_interest_amount": round(pending_amt, 2),
+            "pending_fys": pending_fys,
+            "matched_fys_count": matched_count,
+            "variance_fys_count": variance_count,
+            "ongoing_ytd_accrued": round(ongoing_ytd, 2),
+        },
+        "rows": rows,
+    }
+
+
 def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
     """Consolidated EPF statement across multiple employers, Member IDs, and financial years."""
     conn = get_connection()
@@ -712,6 +910,7 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                     "unpaired_amount": 0.0,
                     "missing_fys": [],
                 },
+                "interest_audit": _compute_epf_interest_audit([], date.today()),
             }
 
         # Deduplicate overlapping passbook uploads by natural entry key
@@ -1087,6 +1286,325 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 "unpaired_amount": unpaired_amount,
                 "missing_fys": missing_fys,
             },
+            "interest_audit": _compute_epf_interest_audit(entries, date.today()),
         }
     finally:
         conn.close()
+
+
+def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
+    """Compute FIFO realized STCG/LTCG by Indian Financial Year across Groww, Paytm Money, and Zerodha."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM consolidated_transactions
+            WHERE user_id = ? AND market = 'IN'
+              AND source_system IN ('Groww', 'Paytm_EQ', 'Paytm_ATS', 'Paytm_PDF', 'Zerodha')
+            ORDER BY execution_date ASC, id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+
+        eq_keys = {
+            (str(r["execution_date"])[:10], r["isin"] or "", r["transaction_type"])
+            for r in rows
+            if r["source_system"] == "Paytm_EQ"
+        }
+
+        queues: Dict[Tuple[str, str, str], deque] = {}
+        realized_lots: List[Dict[str, Any]] = []
+        unmatched_sells: List[Dict[str, Any]] = []
+
+        for r in rows:
+            ss = r["source_system"]
+            dt_str = str(r["execution_date"])[:10]
+            if ss == "Paytm_ATS" and (dt_str, r["isin"] or "", r["transaction_type"]) in eq_keys:
+                continue
+
+            broker = (
+                "Groww"
+                if ss == "Groww"
+                else ("Zerodha" if ss == "Zerodha" else "Paytm Money")
+            )
+            qty = float(Decimal(str(r["quantity"] or 0)))
+            amt = float(Decimal(str(r["gross_amount"] or 0)))
+            if qty <= 0:
+                continue
+
+            tt = (r["transaction_type"] or "").upper()
+            inst_key = r["isin"] or _norm_name(r["instrument_name"])
+            q_key = (broker, r["asset_class"], inst_key)
+
+            if tt == "BUY":
+                unit_cost = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
+                queues.setdefault(q_key, deque()).append([qty, unit_cost, dt_str])
+            elif tt == "SELL":
+                sell_price = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
+                sell_dt = date.fromisoformat(dt_str)
+                fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+                fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
+                lt_thresh = 730 if r["asset_class"] == "Bond" else 365
+
+                q = queues.setdefault(q_key, deque())
+                rem = qty
+                while rem > 1e-6 and q:
+                    lot = q[0]
+                    take = min(rem, lot[0])
+                    buy_cost = take * lot[1]
+                    sell_val = take * sell_price
+                    gain = sell_val - buy_cost
+                    days = (sell_dt - date.fromisoformat(lot[2])).days
+                    term = "LTCG" if days > lt_thresh else "STCG"
+
+                    realized_lots.append(
+                        {
+                            "financial_year": fy,
+                            "broker": broker,
+                            "asset_class": r["asset_class"],
+                            "instrument_name": r["instrument_name"],
+                            "isin": r["isin"],
+                            "buy_date": lot[2],
+                            "sell_date": dt_str,
+                            "holding_days": days,
+                            "term": term,
+                            "quantity": round(take, 4),
+                            "buy_value": round(buy_cost, 2),
+                            "sell_value": round(sell_val, 2),
+                            "gain": round(gain, 2),
+                        }
+                    )
+                    lot[0] -= take
+                    rem -= take
+                    if lot[0] <= 1e-6:
+                        q.popleft()
+
+                if rem > 1e-4:
+                    unmatched_sells.append(
+                        {
+                            "financial_year": fy,
+                            "broker": broker,
+                            "asset_class": r["asset_class"],
+                            "instrument_name": r["instrument_name"],
+                            "isin": r["isin"],
+                            "sell_date": dt_str,
+                            "unmatched_qty": round(rem, 4),
+                            "sell_value": round(rem * sell_price, 2),
+                        }
+                    )
+
+        # Aggregate by FY and (FY, Broker)
+        by_fy_map: Dict[str, Dict[str, Any]] = {}
+        by_fy_broker_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for lot in realized_lots:
+            fy = lot["financial_year"]
+            brk = lot["broker"]
+            for target in (
+                by_fy_map.setdefault(
+                    fy,
+                    {
+                        "financial_year": fy,
+                        "lots_count": 0,
+                        "stcg_gain": 0.0,
+                        "ltcg_gain": 0.0,
+                        "total_gain": 0.0,
+                        "buy_cost": 0.0,
+                        "sell_proceeds": 0.0,
+                    },
+                ),
+                by_fy_broker_map.setdefault(
+                    (fy, brk),
+                    {
+                        "financial_year": fy,
+                        "broker": brk,
+                        "lots_count": 0,
+                        "stcg_gain": 0.0,
+                        "ltcg_gain": 0.0,
+                        "total_gain": 0.0,
+                        "buy_cost": 0.0,
+                        "sell_proceeds": 0.0,
+                    },
+                ),
+            ):
+                target["lots_count"] += 1
+                if lot["term"] == "LTCG":
+                    target["ltcg_gain"] += lot["gain"]
+                else:
+                    target["stcg_gain"] += lot["gain"]
+                target["total_gain"] += lot["gain"]
+                target["buy_cost"] += lot["buy_value"]
+                target["sell_proceeds"] += lot["sell_value"]
+
+        by_fy = []
+        for fy in sorted(by_fy_map):
+            r = by_fy_map[fy]
+            by_fy.append({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
+
+        by_fy_broker = []
+        for key in sorted(by_fy_broker_map):
+            r = by_fy_broker_map[key]
+            by_fy_broker.append({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
+
+        total_stcg = round(sum(r["stcg_gain"] for r in by_fy), 2)
+        total_ltcg = round(sum(r["ltcg_gain"] for r in by_fy), 2)
+        total_cost = round(sum(r["buy_cost"] for r in by_fy), 2)
+        total_proceeds = round(sum(r["sell_proceeds"] for r in by_fy), 2)
+        unmatched_proceeds = round(sum(u["sell_value"] for u in unmatched_sells), 2)
+
+        return {
+            "summary": {
+                "total_stcg": total_stcg,
+                "total_ltcg": total_ltcg,
+                "total_realized_gain": round(total_stcg + total_ltcg, 2),
+                "total_buy_cost": total_cost,
+                "total_sell_proceeds": total_proceeds,
+                "lots_count": len(realized_lots),
+                "unmatched_sells_count": len(unmatched_sells),
+                "unmatched_proceeds": unmatched_proceeds,
+            },
+            "by_fy": by_fy,
+            "by_fy_broker": by_fy_broker,
+            "realized_lots": sorted(realized_lots, key=lambda x: x["sell_date"], reverse=True),
+            "unmatched_sells": unmatched_sells,
+        }
+    finally:
+        conn.close()
+
+
+def get_us_realized_capital_gains(
+    conn,
+    user_id: int,
+    fx,
+    fallback_dec: Decimal,
+    rate_type: str = "tt_buy",
+) -> Dict[str, Any]:
+    """Compute FIFO realized STCG/LTCG (>730 days per India Foreign Equity rule) in USD & INR from US BUY/SELL rows."""
+    rows = conn.execute(
+        """
+        SELECT * FROM consolidated_transactions
+        WHERE user_id = ? AND market = 'US' AND UPPER(transaction_type) IN ('BUY', 'SELL')
+        ORDER BY execution_date ASC, id ASC
+        """,
+        (user_id,),
+    ).fetchall()
+
+    queues: Dict[str, deque] = {}
+    realized_lots: List[Dict[str, Any]] = []
+    unmatched_sells: List[Dict[str, Any]] = []
+
+    for r in rows:
+        sym = (r["symbol"] or r["instrument_name"] or "UNKNOWN").upper()
+        qty = float(Decimal(str(r["quantity"] or 0)))
+        amt = float(Decimal(str(r["gross_amount"] or 0)))
+        if qty <= 0:
+            continue
+        tt = (r["transaction_type"] or "").upper()
+        dt_str = str(r["execution_date"])[:10]
+
+        if tt == "BUY":
+            unit_cost = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
+            queues.setdefault(sym, deque()).append([qty, unit_cost, dt_str])
+        elif tt == "SELL":
+            sell_price = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
+            sell_dt = date.fromisoformat(dt_str)
+            fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+            fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
+            sell_fx, _, _ = fx.resolve(sell_dt, rate_type=rate_type, default_rate=fallback_dec)
+            sell_fx_f = float(sell_fx)
+
+            q = queues.setdefault(sym, deque())
+            rem = qty
+            while rem > 1e-6 and q:
+                lot = q[0]
+                take = min(rem, lot[0])
+                buy_usd = take * lot[1]
+                sell_usd = take * sell_price
+                gain_usd = sell_usd - buy_usd
+                buy_dt = date.fromisoformat(lot[2])
+                days = (sell_dt - buy_dt).days
+                term = "LTCG" if days > 730 else "STCG"
+
+                buy_fx, _, _ = fx.resolve(buy_dt, rate_type="tt_buy", default_rate=fallback_dec)
+                buy_inr = buy_usd * float(buy_fx)
+                sell_inr = sell_usd * sell_fx_f
+                gain_inr = sell_inr - buy_inr
+
+                realized_lots.append(
+                    {
+                        "financial_year": fy,
+                        "symbol": sym,
+                        "buy_date": lot[2],
+                        "sell_date": dt_str,
+                        "holding_days": days,
+                        "term": term,
+                        "quantity": round(take, 4),
+                        "buy_usd": round(buy_usd, 2),
+                        "sell_usd": round(sell_usd, 2),
+                        "gain_usd": round(gain_usd, 2),
+                        "buy_inr": round(buy_inr, 2),
+                        "sell_inr": round(sell_inr, 2),
+                        "gain_inr": round(gain_inr, 2),
+                    }
+                )
+                lot[0] -= take
+                rem -= take
+                if lot[0] <= 1e-6:
+                    q.popleft()
+
+            if rem > 1e-4:
+                unmatched_sells.append(
+                    {
+                        "financial_year": fy,
+                        "symbol": sym,
+                        "sell_date": dt_str,
+                        "unmatched_qty": round(rem, 4),
+                        "sell_usd": round(rem * sell_price, 2),
+                    }
+                )
+
+    by_fy_map: Dict[str, Dict[str, Any]] = {}
+    for lot in realized_lots:
+        fy = lot["financial_year"]
+        agg = by_fy_map.setdefault(
+            fy,
+            {
+                "financial_year": fy,
+                "lots_count": 0,
+                "stcg_usd": 0.0,
+                "ltcg_usd": 0.0,
+                "total_usd": 0.0,
+                "stcg_inr": 0.0,
+                "ltcg_inr": 0.0,
+                "total_inr": 0.0,
+            },
+        )
+        agg["lots_count"] += 1
+        if lot["term"] == "LTCG":
+            agg["ltcg_usd"] += lot["gain_usd"]
+            agg["ltcg_inr"] += lot["gain_inr"]
+        else:
+            agg["stcg_usd"] += lot["gain_usd"]
+            agg["stcg_inr"] += lot["gain_inr"]
+        agg["total_usd"] += lot["gain_usd"]
+        agg["total_inr"] += lot["gain_inr"]
+
+    by_fy = [
+        {k: (round(v, 2) if isinstance(v, float) else v) for k, v in by_fy_map[fy].items()}
+        for fy in sorted(by_fy_map)
+    ]
+
+    return {
+        "summary": {
+            "total_stcg_usd": round(sum(r["stcg_usd"] for r in by_fy), 2),
+            "total_ltcg_usd": round(sum(r["ltcg_usd"] for r in by_fy), 2),
+            "total_gain_usd": round(sum(r["total_usd"] for r in by_fy), 2),
+            "total_stcg_inr": round(sum(r["stcg_inr"] for r in by_fy), 2),
+            "total_ltcg_inr": round(sum(r["ltcg_inr"] for r in by_fy), 2),
+            "total_gain_inr": round(sum(r["total_inr"] for r in by_fy), 2),
+            "lots_count": len(realized_lots),
+            "unmatched_sells_count": len(unmatched_sells),
+        },
+        "by_fy": by_fy,
+        "realized_lots": sorted(realized_lots, key=lambda x: x["sell_date"], reverse=True),
+        "unmatched_sells": unmatched_sells,
+    }

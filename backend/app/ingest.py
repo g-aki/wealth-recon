@@ -73,6 +73,54 @@ def _matches_scope(stmt_type: str, platform: str, asset_type: str) -> bool:
 
 
 _US_LOT_SNAPSHOT_TYPES = {"us_schwab_lots", "us_espp_purchases", "us_rsu_lots"}
+_INDIAN_HOLDINGS_SNAPSHOT_TYPES = {
+    "groww_mf_holdings",
+    "groww_stocks_holdings",
+    "paytm_mf_holdings",
+    "paytm_stocks_holdings",
+    "zerodha_stocks_holdings",
+}
+
+
+def _supersede_indian_holdings_snapshots(
+    conn,
+    user_id: int,
+    statement_type: str,
+    holdings: List[Dict[str, Any]],
+) -> None:
+    """Replace prior Indian broker holdings snapshots for the same (user_id, statement_type)."""
+    if statement_type not in _INDIAN_HOLDINGS_SNAPSHOT_TYPES or not holdings:
+        return
+
+    prior_sf_rows = conn.execute(
+        "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
+        (user_id, statement_type),
+    ).fetchall()
+    prior_sf_ids = [r["id"] for r in prior_sf_rows]
+    if not prior_sf_ids:
+        return
+
+    sf_placeholders = ",".join("?" for _ in prior_sf_ids)
+    conn.execute(
+        f"""
+        DELETE FROM consolidated_holdings
+        WHERE user_id = ?
+          AND source_file_id IN ({sf_placeholders})
+        """,
+        [user_id, *prior_sf_ids],
+    )
+
+    for sf_id in prior_sf_ids:
+        rem_h = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM consolidated_holdings WHERE source_file_id = ?",
+            (sf_id,),
+        ).fetchone()
+        rem_tx = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM consolidated_transactions WHERE source_file_id = ?",
+            (sf_id,),
+        ).fetchone()
+        if (rem_h and rem_h["cnt"] == 0) and (rem_tx and rem_tx["cnt"] == 0):
+            conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
 
 
 def _supersede_us_lot_snapshots(
@@ -278,6 +326,7 @@ def persist_parsed_statement(
         dedup_ledger.append(fl)
 
     _supersede_us_lot_snapshots(conn, user_id, parsed.statement_type, parsed.us_lots)
+    _supersede_indian_holdings_snapshots(conn, user_id, parsed.statement_type, parsed.holdings)
 
     total_rows = (
         len(parsed.holdings)
