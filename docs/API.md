@@ -99,6 +99,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/corporate-actions` | List corporate actions for a user | Query: `user_id`, `status` |
 | `POST` | `/api/corporate-actions` | Create a corporate action (`SPLIT`, `BONUS`, `RIGHTS`, `MERGER`, `DEMERGER`, etc.) | Query: `user_id`; JSON body |
+| `POST` | `/api/corporate-actions/bulk` | Bulk create corporate actions | Query: `user_id`; JSON: `{ "actions": [...] }` |
 | `PATCH` | `/api/corporate-actions/{action_id}` | Update corporate action status (`APPROVED`, `REJECTED`, `PENDING_APPROVAL`) | Query: `user_id`; JSON: `{ "status": string, "notes"?: string }` |
 | `GET` | `/api/corporate-actions/reconciliation` | Compute corporate-action-adjusted quantities vs. reported holdings | Query: `user_id` |
 | `GET` | `/api/data-quality/issues` | List persisted data-quality issues | Query: `user_id`, `status`, `severity` |
@@ -115,6 +116,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `GET` | `/api/balance-sheet/registry` | List supported balance sheet categories & sub-types (`FD`, `BOND`, `PPF`, `SSY`, `NPS`, `LOAN`, `INSURANCE`, `REAL_ESTATE`, `GOLD`) | — |
 | `GET` | `/api/balance-sheet/items` | List user's balance sheet items | Query: `user_id`, `category` |
 | `POST` | `/api/balance-sheet/items` | Add a balance sheet item | Query: `user_id`; JSON body |
+| `PATCH` | `/api/balance-sheet/items/{item_id}` | Update an existing balance sheet item | Path: `item_id`; Query: `user_id`; JSON fields |
 | `DELETE` | `/api/balance-sheet/items/{item_id}` | Delete a balance sheet item | Path: `item_id`; Query: `user_id` |
 | `GET` | `/api/balance-sheet/summary` | True Net Worth (`Gross Assets - Outstanding Liabilities`) & insurance coverage summary | Query: `user_id` |
 | `GET` | `/api/analytics/dividends` | Unified India + US dividend income & withholding tax analytics | Query: `user_id` |
@@ -160,3 +162,15 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `GET` | `/api/reports/configs` | List saved custom report configurations | Query: `user_id` |
 | `POST` | `/api/reports/configs` | Save a custom report configuration | Query: `user_id`; JSON: `{ "name", "sections", "filters" }` |
 | `POST` | `/api/reports/generate` | Generate a structured multi-section personal wealth report | Query: `user_id`; JSON: `{ "sections": [...] }` |
+| `POST` | `/api/reports/export` | Export selected wealth report sections as an Excel (`.xlsx`) workbook | Query: `user_id`; JSON: `{ "sections": [...] }` |
+
+
+---
+
+## 13. Forecasting, Stress Testing & Portfolio Health Score
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/forecasting/simulate` | Shared Retirement, FI/FIRE, Coast FIRE, and Nominal vs. Real wealth projection | Query: `user_id`; JSON scenario parameters |
+| `POST` | `/api/forecasting/stress-test` | Simultaneous equity, USD/INR FX, and debt shock stress test | Query: `user_id`; JSON shock parameters |
+| `GET` | `/api/analytics/health-score` | Explainable component-level Portfolio Health Score with missing-data guards | Query: `user_id` |

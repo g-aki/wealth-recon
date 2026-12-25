@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.analytics import (
@@ -24,6 +25,12 @@ from app.balance_sheet import (
     get_balance_sheet_summary,
     get_registry_metadata,
     list_balance_sheet_items,
+    update_balance_sheet_item,
+)
+from app.forecasting import (
+    compute_portfolio_health_score,
+    get_portfolio_stress_test,
+    simulate_wealth_forecast,
 )
 from app.income_analytics import get_dividend_analytics, get_stock_comp_analytics
 from app.intelligence import (
@@ -37,6 +44,7 @@ from app.planning import (
     create_goal,
     delete_goal,
     dismiss_alert,
+    export_custom_report_xlsx,
     generate_custom_report,
     get_nominee_audit,
     list_goals_with_projections,
@@ -62,6 +70,7 @@ from app.compare import (
     get_statement_timeline_coverage,
 )
 from app.corporate_actions import (
+    bulk_create_corporate_actions,
     compute_corporate_action_reconciliation,
     create_corporate_action,
     list_corporate_actions,
@@ -1392,6 +1401,24 @@ def add_corporate_action(req: CorporateActionCreateRequest, user_id: int = Query
         conn.close()
 
 
+class CorporateActionBulkRequest(BaseModel):
+    actions: List[CorporateActionCreateRequest]
+
+
+@app.post("/api/corporate-actions/bulk")
+def add_corporate_actions_bulk(req: CorporateActionBulkRequest, user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        try:
+            rows = bulk_create_corporate_actions(conn, user_id=user_id, items=[a.model_dump() for a in req.actions])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        conn.commit()
+        return {"created": len(rows), "items": rows}
+    finally:
+        conn.close()
+
+
 @app.patch("/api/corporate-actions/{action_id}")
 def patch_corporate_action(
     action_id: int,
@@ -1532,6 +1559,19 @@ def balance_sheet_item_delete(item_id: int, user_id: int = Query(default=1)):
             raise HTTPException(status_code=404, detail="Balance sheet item not found")
         conn.commit()
         return {"deleted": item_id}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/balance-sheet/items/{item_id}")
+def balance_sheet_item_update(item_id: int, payload: Dict[str, Any], user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        row = update_balance_sheet_item(conn, user_id=user_id, item_id=item_id, payload=payload)
+        if not row:
+            raise HTTPException(status_code=404, detail="Balance sheet item not found")
+        conn.commit()
+        return {"item": row}
     finally:
         conn.close()
 
@@ -1809,5 +1849,97 @@ def report_generate(req: ReportGenerateRequest, user_id: int = Query(default=1))
     conn = get_connection()
     try:
         return generate_custom_report(conn, user_id=user_id, sections=req.sections)
+    finally:
+        conn.close()
+
+
+@app.post("/api/reports/export")
+def report_export_xlsx(req: ReportGenerateRequest, user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        xlsx_bytes = export_custom_report_xlsx(conn, user_id=user_id, sections=req.sections)
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": "attachment; filename=wealth_recon_report.xlsx"},
+        )
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Composable Forecasting, Stress Testing & Portfolio Health Score
+# ---------------------------------------------------------------------------
+
+
+class ForecastSimulateRequest(BaseModel):
+    starting_corpus_inr: Optional[float] = None
+    monthly_contribution_inr: float = 50000.0
+    annual_step_up_pct: float = 5.0
+    expected_return_pct: float = 11.0
+    inflation_pct: float = 6.0
+    current_age: int = 35
+    retirement_age: int = 55
+    life_expectancy: int = 85
+    current_annual_expenses_inr: float = 1200000.0
+    safe_withdrawal_rate_pct: float = 4.0
+
+
+class StressTestRequest(BaseModel):
+    equity_shock_pct: float = -30.0
+    us_fx_shock_pct: float = -10.0
+    debt_shock_pct: float = -5.0
+    gold_shock_pct: float = 5.0
+    concentrated_symbol: Optional[str] = None
+    concentrated_shock_pct: float = 0.0
+
+
+@app.post("/api/forecasting/simulate")
+def forecasting_simulate(req: ForecastSimulateRequest, user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        start_corpus = req.starting_corpus_inr
+        if start_corpus is None:
+            bs = get_balance_sheet_summary(conn, user_id=user_id)
+            start_corpus = float((bs.get("totals") or {}).get("net_worth_inr") or 0.0)
+        return simulate_wealth_forecast(
+            starting_corpus_inr=start_corpus,
+            monthly_contribution_inr=req.monthly_contribution_inr,
+            annual_step_up_pct=req.annual_step_up_pct,
+            expected_return_pct=req.expected_return_pct,
+            inflation_pct=req.inflation_pct,
+            current_age=req.current_age,
+            retirement_age=req.retirement_age,
+            life_expectancy=req.life_expectancy,
+            current_annual_expenses_inr=req.current_annual_expenses_inr,
+            safe_withdrawal_rate_pct=req.safe_withdrawal_rate_pct,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/forecasting/stress-test")
+def forecasting_stress_test(req: StressTestRequest, user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        return get_portfolio_stress_test(
+            conn,
+            user_id=user_id,
+            equity_shock_pct=req.equity_shock_pct,
+            us_fx_shock_pct=req.us_fx_shock_pct,
+            debt_shock_pct=req.debt_shock_pct,
+            gold_shock_pct=req.gold_shock_pct,
+            concentrated_symbol=req.concentrated_symbol,
+            concentrated_shock_pct=req.concentrated_shock_pct,
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/api/analytics/health-score")
+def analytics_health_score(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        return compute_portfolio_health_score(conn, user_id=user_id)
     finally:
         conn.close()

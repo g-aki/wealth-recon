@@ -78,6 +78,17 @@ def create_corporate_action(conn, user_id: int, payload: Dict[str, Any]) -> Dict
     return dict(row) if row else {}
 
 
+def bulk_create_corporate_actions(
+    conn,
+    user_id: int,
+    items: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    created: List[Dict[str, Any]] = []
+    for item in items:
+        created.append(create_corporate_action(conn, user_id=user_id, payload=item))
+    return created
+
+
 def update_corporate_action_status(
     conn,
     user_id: int,

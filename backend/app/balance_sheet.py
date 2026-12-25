@@ -102,6 +102,51 @@ def create_balance_sheet_item(conn, user_id: int, payload: Dict[str, Any]) -> Di
     return dict(row) if row else {}
 
 
+def update_balance_sheet_item(
+    conn,
+    user_id: int,
+    item_id: int,
+    payload: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    existing = conn.execute(
+        "SELECT * FROM balance_sheet_items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    ).fetchone()
+    if not existing:
+        return None
+    allowed_fields = {
+        "name",
+        "institution",
+        "account_or_policy_no",
+        "current_value",
+        "principal_or_cost",
+        "outstanding_balance",
+        "interest_rate",
+        "start_date",
+        "maturity_date",
+        "emi_amount",
+        "coverage_amount",
+        "nominee_name",
+        "ownership_pct",
+        "notes",
+    }
+    sets: List[str] = []
+    params: List[Any] = []
+    for k, v in payload.items():
+        if k in allowed_fields:
+            sets.append(f"{k} = ?")
+            params.append(v)
+    if sets:
+        sets.append("updated_at = NOW()")
+        params.extend([item_id, user_id])
+        conn.execute(
+            f"UPDATE balance_sheet_items SET {', '.join(sets)} WHERE id = ? AND user_id = ?",
+            params,
+        )
+    row = conn.execute("SELECT * FROM balance_sheet_items WHERE id = ?", (item_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def delete_balance_sheet_item(conn, user_id: int, item_id: int) -> bool:
     existing = conn.execute(
         "SELECT id FROM balance_sheet_items WHERE id = ? AND user_id = ?",

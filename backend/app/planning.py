@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from io import BytesIO
 import json
 from typing import Any, Dict, List, Optional
+
+import openpyxl
 
 from app.balance_sheet import get_balance_sheet_summary, list_balance_sheet_items
 from app.data_quality import list_data_quality_issues
@@ -264,3 +267,63 @@ def generate_custom_report(conn, user_id: int, sections: List[str]) -> Dict[str,
     if "data_quality" in sec_set:
         report["sections"]["data_quality"] = {"items": list_data_quality_issues(conn, user_id)}
     return report
+
+
+def export_custom_report_xlsx(conn, user_id: int, sections: List[str]) -> bytes:
+    """Export selected wealth report sections to an Excel (.xlsx) workbook."""
+    report = generate_custom_report(conn, user_id=user_id, sections=sections)
+    wb = openpyxl.Workbook()
+    # Remove default sheet after creating at least one sheet
+    default_ws = wb.active
+
+    sec_data = report.get("sections", {})
+    if "balance_sheet" in sec_data:
+        ws = wb.create_sheet("Balance Sheet")
+        totals = sec_data["balance_sheet"].get("totals") or {}
+        ws.append(["Metric", "Amount (INR)"])
+        for k, v in totals.items():
+            if isinstance(v, (int, float)):
+                ws.append([k, v])
+        ws.append([])
+        ws.append(["Category", "Sub-Type", "Name", "Institution", "Current Value", "Outstanding", "Maturity"])
+        for it in sec_data["balance_sheet"].get("items") or []:
+            ws.append([it.get("category"), it.get("sub_type"), it.get("name"), it.get("institution"), it.get("current_value"), it.get("outstanding_balance"), str(it.get("maturity_date") or "")])
+
+    if "attribution" in sec_data:
+        ws = wb.create_sheet("Attribution")
+        ws.append(["Component", "Category", "Amount (INR)"])
+        for c in sec_data["attribution"].get("components") or []:
+            ws.append([c.get("component"), c.get("category"), c.get("amount_inr")])
+
+    if "dividends" in sec_data:
+        ws = wb.create_sheet("Dividends")
+        ws.append(["Financial Year", "Gross (INR)", "Tax Withheld (INR)", "Net (INR)"])
+        for fy in sec_data["dividends"].get("by_financial_year") or []:
+            ws.append([fy.get("financial_year"), fy.get("gross_inr"), fy.get("tax_withheld_inr"), fy.get("net_inr")])
+
+    if "goals" in sec_data:
+        ws = wb.create_sheet("Goals")
+        ws.append(["Name", "Category", "Target Date", "Inflated Target", "Projected Base", "Shortfall"])
+        for g in sec_data["goals"].get("items") or []:
+            ws.append([g.get("name"), g.get("category"), str(g.get("target_date") or ""), g.get("inflation_adjusted_target"), g.get("projected_base"), g.get("shortfall_base")])
+
+    if "nominee_audit" in sec_data:
+        ws = wb.create_sheet("Nominee Audit")
+        ws.append(["Status", "Category", "Name", "Nominee"])
+        for m in sec_data["nominee_audit"].get("missing_items") or []:
+            ws.append(["MISSING", m.get("category"), m.get("name"), ""])
+        for c in sec_data["nominee_audit"].get("covered_items") or []:
+            ws.append(["COVERED", c.get("category"), c.get("name"), c.get("nominee_name")])
+
+    if "data_quality" in sec_data:
+        ws = wb.create_sheet("Data Quality")
+        ws.append(["Severity", "Category", "Title", "Status"])
+        for dq in sec_data["data_quality"].get("items") or []:
+            ws.append([dq.get("severity"), dq.get("category"), dq.get("title"), dq.get("status")])
+
+    if len(wb.sheetnames) > 1 and default_ws is not None:
+        wb.remove(default_ws)
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

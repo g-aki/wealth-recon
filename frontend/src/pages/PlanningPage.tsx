@@ -58,6 +58,8 @@ export default function PlanningPage({ userId }: { userId: number }) {
   const [gMonthly, setGMonthly] = useState("");
 
   // Custom report builder
+  const [reportName, setReportName] = useState("");
+  const [savedConfigs, setSavedConfigs] = useState<{ id: number; name: string; sections_json: string[] }[]>([]);
   const [reportSections, setReportSections] = useState<string[]>(["balance_sheet", "attribution", "goals"]);
   const [generatedReport, setGeneratedReport] = useState<Record<string, unknown> | null>(null);
 
@@ -68,20 +70,22 @@ export default function PlanningPage({ userId }: { userId: number }) {
     setLoading(true);
     setError(null);
     try {
-      const [gRes, aRes, nRes] = await Promise.all([
+      const [gRes, aRes, nRes, rRes] = await Promise.all([
         fetch(`/api/planning/goals?user_id=${userId}`),
         fetch(`/api/planning/alerts?user_id=${userId}`),
         fetch(`/api/planning/nominee-audit?user_id=${userId}`),
+        fetch(`/api/reports/configs?user_id=${userId}`),
       ]);
-      if (!gRes.ok || !aRes.ok || !nRes.ok) {
+      if (!gRes.ok || !aRes.ok || !nRes.ok || !rRes.ok) {
         throw new Error("Failed to load goals, alerts, and nominee audit");
       }
-      const [gData, aData, nData] = await Promise.all([gRes.json(), aRes.json(), nRes.json()]);
+      const [gData, aData, nData, rData] = await Promise.all([gRes.json(), aRes.json(), nRes.json(), rRes.json()]);
       setGoals(gData.items ?? []);
       setGoalSummary(gData.summary ?? null);
       setGoalDisclaimer(gData.disclaimer ?? "");
       setAlerts(aData.items ?? []);
       setNomineeAudit(nData);
+      setSavedConfigs(rData.items ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
@@ -138,6 +142,35 @@ export default function PlanningPage({ userId }: { userId: number }) {
     if (res.ok) {
       setGeneratedReport(await res.json());
     }
+  };
+
+  const handleSaveReportConfig = async () => {
+    if (!reportName.trim()) return;
+    const res = await fetch(`/api/reports/configs?user_id=${userId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: reportName.trim(), sections: reportSections, filters: {} }),
+    });
+    if (res.ok) {
+      setReportName("");
+      await loadAll();
+    }
+  };
+
+  const handleDownloadExcelReport = async () => {
+    const res = await fetch(`/api/reports/export?user_id=${userId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sections: reportSections }),
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `wealth_recon_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleDownloadJsonReport = () => {
@@ -421,12 +454,18 @@ export default function PlanningPage({ userId }: { userId: number }) {
               </label>
             ))}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleGenerateReport}
               className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
             >
               Generate Report
+            </button>
+            <button
+              onClick={handleDownloadExcelReport}
+              className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-900/40"
+            >
+              Download Excel (.xlsx)
             </button>
             {generatedReport && (
               <button
@@ -435,6 +474,43 @@ export default function PlanningPage({ userId }: { userId: number }) {
               >
                 Download JSON Report
               </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+            <input
+              type="text"
+              placeholder="Save config name..."
+              value={reportName}
+              onChange={(e) => setReportName(e.target.value)}
+              className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+            />
+            <button
+              onClick={handleSaveReportConfig}
+              disabled={!reportName.trim()}
+              className="rounded border border-slate-700 px-3 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Save Config
+            </button>
+            {savedConfigs.length > 0 && (
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const found = savedConfigs.find((c) => String(c.id) === e.target.value);
+                  if (found && Array.isArray(found.sections_json)) {
+                    setReportSections(found.sections_json);
+                  }
+                }}
+                className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+              >
+                <option value="" disabled>
+                  Load saved config...
+                </option>
+                {savedConfigs.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
           {generatedReport && (

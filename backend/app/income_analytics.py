@@ -161,6 +161,38 @@ def get_dividend_analytics(conn, user_id: int) -> Dict[str, Any]:
             (user_id,),
         ).fetchall()
     ]
+    # Also include bank statement dividend credits not already in consolidated_transactions
+    seen_in_dates = {
+        (str(r["execution_date"])[:10], round(abs(float(r["gross_amount"] or 0)), 2))
+        for r in rows
+        if r.get("market") == "IN" and r.get("transaction_type") == "DIVIDEND"
+    }
+    bank_divs = conn.execute(
+        """
+        SELECT bank_name, transaction_date, narration, credit
+        FROM bank_transactions
+        WHERE user_id = ? AND category = 'DIVIDEND' AND credit > 0
+        ORDER BY transaction_date DESC, id DESC
+        """,
+        (user_id,),
+    ).fetchall()
+    for b in bank_divs:
+        dt_str = str(b["transaction_date"])[:10]
+        amt = round(float(b["credit"] or 0), 2)
+        if (dt_str, amt) in seen_in_dates:
+            continue
+        rows.append(
+            {
+                "source_system": b["bank_name"],
+                "instrument_name": (b["narration"] or "Bank Dividend Credit")[:60],
+                "symbol": None,
+                "transaction_type": "DIVIDEND",
+                "gross_amount": amt,
+                "execution_date": dt_str,
+                "market": "IN",
+                "currency": "INR",
+            }
+        )
     resolver = get_fx_resolver()
     return compute_dividend_summary(rows, fx_resolver=resolver)
 

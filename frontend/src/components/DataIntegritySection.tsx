@@ -110,6 +110,17 @@ export default function DataIntegritySection({ userId, search }: DataIntegritySe
     }
   };
 
+  const handleActionStatus = async (actionId: number, status: "APPROVED" | "REJECTED") => {
+    const res = await fetch(`/api/corporate-actions/${actionId}?user_id=${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      await loadAll();
+    }
+  };
+
   const handleCreateAction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!instrumentName.trim() || !exDate) return;
@@ -337,7 +348,8 @@ export default function DataIntegritySection({ userId, search }: DataIntegritySe
                   <th className="py-2 pr-3">Instrument</th>
                   <th className="py-2 pr-3">Type</th>
                   <th className="py-2 pr-3">Ratio</th>
-                  <th className="py-2">Status</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 text-right">Review</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -349,7 +361,27 @@ export default function DataIntegritySection({ userId, search }: DataIntegritySe
                     <td className="py-2 pr-3 text-slate-300">
                       {a.ratio_numerator}:{a.ratio_denominator}
                     </td>
-                    <td className="py-2 text-slate-300">{a.status}</td>
+                    <td className="py-2 pr-3 text-slate-300">{a.status}</td>
+                    <td className="py-2 text-right">
+                      {a.status === "PENDING_APPROVAL" ? (
+                        <div className="inline-flex gap-1.5">
+                          <button
+                            onClick={() => handleActionStatus(a.id, "APPROVED")}
+                            className="rounded border border-emerald-700/60 px-2 py-0.5 text-[11px] text-emerald-300 hover:bg-emerald-950/40"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            onClick={() => handleActionStatus(a.id, "REJECTED")}
+                            className="rounded border border-rose-700/60 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-950/40"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -16,6 +16,7 @@ describe("PageNav", () => {
     expect(screen.getByText("Net Worth History")).toBeInTheDocument();
     expect(screen.getByText("Portfolio Intel")).toBeInTheDocument();
     expect(screen.getByText("Goals & Reports")).toBeInTheDocument();
+    expect(screen.getByText("Forecast & Health")).toBeInTheDocument();
     expect(screen.getByText("Audit & Recon")).toBeInTheDocument();
     expect(screen.getByText("Transactions")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();

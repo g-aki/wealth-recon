@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
+from app.compare import get_holding_horizon_analysis
 from app.fx_rates import get_fx_resolver
 
 
@@ -261,6 +262,20 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     # Illustrative India LTCG (12.5% above 1.25L) & 30% STCG slab estimate on US gains
     est_tax_if_sold_today = max(0.0, (est_lt_gain_inr - 125000.0) * 0.125) + (est_st_gain_inr * 0.30)
 
+    # Also include Indian Equity/MF ST vs LT unrealized gains via existing holding-horizon engine
+    in_lt_gain_inr = 0.0
+    in_st_gain_inr = 0.0
+    try:
+        horizon = get_holding_horizon_analysis(user_id=user_id)
+        overall_h = (horizon.get("by_platform") or {}).get("All") or {}
+        in_lt_gain_inr = float((overall_h.get("long_term") or {}).get("unrealized_pnl") or 0.0)
+        in_st_gain_inr = float((overall_h.get("short_term") or {}).get("unrealized_pnl") or 0.0)
+    except Exception:
+        pass
+
+    combined_lt_gain = max(0.0, est_lt_gain_inr + in_lt_gain_inr)
+    est_india_tax = max(0.0, (in_lt_gain_inr - 125000.0) * 0.125) + max(0.0, in_st_gain_inr * 0.20)
+
     return {
         "disclaimer": "Estimated simulation only (not final tax liability). Does not modify holdings or execute trades.",
         "summary": {
@@ -268,7 +283,11 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
             "harvestable_loss_inr": round(total_harvestable_loss_inr, 2),
             "us_lt_unrealized_gain_inr": round(est_lt_gain_inr, 2),
             "us_st_unrealized_gain_inr": round(est_st_gain_inr, 2),
+            "india_lt_unrealized_gain_inr": round(in_lt_gain_inr, 2),
+            "india_st_unrealized_gain_inr": round(in_st_gain_inr, 2),
+            "combined_lt_unrealized_gain_inr": round(combined_lt_gain, 2),
             "estimated_tax_on_us_gains_inr": round(est_tax_if_sold_today, 2),
+            "estimated_tax_on_india_gains_inr": round(est_india_tax, 2),
         },
         "candidates": sorted(candidates, key=lambda x: x["unrealized_pnl_inr"]),
     }

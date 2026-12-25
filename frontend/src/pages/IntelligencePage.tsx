@@ -26,7 +26,10 @@ interface TaxSimData {
     harvestable_loss_inr: number;
     us_lt_unrealized_gain_inr: number;
     us_st_unrealized_gain_inr: number;
+    india_lt_unrealized_gain_inr?: number;
+    india_st_unrealized_gain_inr?: number;
     estimated_tax_on_us_gains_inr: number;
+    estimated_tax_on_india_gains_inr?: number;
   };
   candidates: {
     market: string;
@@ -71,6 +74,8 @@ export default function IntelligencePage({ userId }: { userId: number }) {
 
   const [taxSim, setTaxSim] = useState<TaxSimData | null>(null);
   const [overlap, setOverlap] = useState<OverlapData | null>(null);
+  const [discJson, setDiscJson] = useState("");
+  const [discStatus, setDiscStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -124,6 +129,26 @@ export default function IntelligencePage({ userId }: { userId: number }) {
       setTargetErr(err instanceof Error ? err.message : "Error saving targets");
     } finally {
       setSavingTargets(false);
+    }
+  };
+
+  const handleUploadDisclosures = async () => {
+    setDiscStatus(null);
+    try {
+      const parsed = JSON.parse(discJson);
+      const disclosures = Array.isArray(parsed) ? parsed : parsed.disclosures ?? [];
+      const res = await fetch(`/api/intelligence/disclosures?user_id=${userId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disclosures }),
+      });
+      if (!res.ok) throw new Error("Failed to upload disclosures");
+      const data = await res.json();
+      setDiscStatus(`Imported ${data.upserted} disclosure rows.`);
+      setDiscJson("");
+      await loadAll();
+    } catch (err) {
+      setDiscStatus(err instanceof Error ? err.message : "Invalid JSON");
     }
   };
 
@@ -199,6 +224,27 @@ export default function IntelligencePage({ userId }: { userId: number }) {
           </div>
 
           {targetErr && <div className="text-xs text-rose-400">{targetErr}</div>}
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+            <div className="text-xs font-semibold text-white">Import Local Fund Portfolio Disclosures (JSON)</div>
+            <textarea
+              rows={3}
+              value={discJson}
+              onChange={(e) => setDiscJson(e.target.value)}
+              placeholder='[{"fund_name":"Nifty 50 Index Fund","disclosure_date":"2026-11-30","stock_name":"HDFC Bank","stock_isin":"INE040A01034","sector":"Banking","weight_pct":10.5}]'
+              className="w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-sky-300">{discStatus}</span>
+              <button
+                onClick={handleUploadDisclosures}
+                disabled={!discJson.trim()}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                Import Disclosures
+              </button>
+            </div>
+          </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -288,9 +334,9 @@ export default function IntelligencePage({ userId }: { userId: number }) {
               </div>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="text-xs uppercase text-slate-400">Est. Tax if Sold Today (US)</div>
-              <div className="mt-1 text-xl font-bold text-amber-300">
-                {fmtINR0(taxSim.summary.estimated_tax_on_us_gains_inr)}
+              <div className="text-xs uppercase text-slate-400">Est. Tax if Sold Today (US / IN)</div>
+              <div className="mt-1 text-lg font-bold text-amber-300">
+                {fmtINR0(taxSim.summary.estimated_tax_on_us_gains_inr)} / {fmtINR0(taxSim.summary.estimated_tax_on_india_gains_inr ?? 0)}
               </div>
             </div>
           </div>
@@ -343,6 +389,27 @@ export default function IntelligencePage({ userId }: { userId: number }) {
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
               <div className="text-xs uppercase text-slate-400">Funds Missing Disclosures</div>
               <div className="mt-1 text-xl font-bold text-slate-200">{overlap.summary.funds_missing_disclosures}</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+            <div className="text-xs font-semibold text-white">Import Local Fund Portfolio Disclosures (JSON)</div>
+            <textarea
+              rows={3}
+              value={discJson}
+              onChange={(e) => setDiscJson(e.target.value)}
+              placeholder='[{"fund_name":"Nifty 50 Index Fund","disclosure_date":"2026-11-30","stock_name":"HDFC Bank","stock_isin":"INE040A01034","sector":"Banking","weight_pct":10.5}]'
+              className="w-full rounded border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-sky-300">{discStatus}</span>
+              <button
+                onClick={handleUploadDisclosures}
+                disabled={!discJson.trim()}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                Import Disclosures
+              </button>
             </div>
           </div>
 

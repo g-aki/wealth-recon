@@ -7,6 +7,7 @@ import { useTheme } from "./hooks/useTheme";
 import AuditPage from "./pages/AuditPage";
 import BalanceSheetPage from "./pages/BalanceSheetPage";
 import EpfPage from "./pages/EpfPage";
+import ForecastingPage from "./pages/ForecastingPage";
 import IndianBrokersHub from "./pages/IndianBrokersHub";
 import IntelligencePage from "./pages/IntelligencePage";
 import OverviewPage from "./pages/OverviewPage";
@@ -279,6 +280,8 @@ export default function App() {
         {activePage === "intelligence" && <IntelligencePage userId={activeUserId} />}
 
         {activePage === "planning" && <PlanningPage userId={activeUserId} />}
+
+        {activePage === "forecasting" && <ForecastingPage userId={activeUserId} />}
 
         {activePage === "us_stocks" && <UsStocksPage data={usPortfolio} xirr={xirr} />}
 

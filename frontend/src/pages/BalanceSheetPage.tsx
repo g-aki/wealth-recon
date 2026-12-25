@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Briefcase, Coins, Plus, Shield, Trash2, Wallet } from "lucide-react";
+import { Briefcase, Coins, Pencil, Plus, Shield, Trash2, Wallet } from "lucide-react";
 import { fmtINR } from "../types";
 
 interface RegistryItem {
@@ -81,6 +81,7 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
   const [error, setError] = useState<string | null>(null);
 
   // Add item form
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [subType, setSubType] = useState("BANK_FD");
   const [name, setName] = useState("");
@@ -127,26 +128,34 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
     loadAll();
   }, [userId]);
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const res = await fetch(`/api/balance-sheet/items?user_id=${userId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sub_type: subType,
-        name: name.trim(),
-        institution: institution.trim() || null,
-        current_value: Number(currentValue) || 0,
-        principal_or_cost: Number(currentValue) || 0,
-        outstanding_balance: Number(outstandingBalance) || 0,
-        coverage_amount: coverageAmount ? Number(coverageAmount) : null,
-        interest_rate: interestRate ? Number(interestRate) : null,
-        maturity_date: maturityDate || null,
-        nominee_name: nomineeName.trim() || null,
-      }),
-    });
+    const body = {
+      sub_type: subType,
+      name: name.trim(),
+      institution: institution.trim() || null,
+      current_value: Number(currentValue) || 0,
+      principal_or_cost: Number(currentValue) || 0,
+      outstanding_balance: Number(outstandingBalance) || 0,
+      coverage_amount: coverageAmount ? Number(coverageAmount) : null,
+      interest_rate: interestRate ? Number(interestRate) : null,
+      maturity_date: maturityDate || null,
+      nominee_name: nomineeName.trim() || null,
+    };
+    const res = editingId
+      ? await fetch(`/api/balance-sheet/items/${editingId}?user_id=${userId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      : await fetch(`/api/balance-sheet/items?user_id=${userId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
     if (res.ok) {
+      setEditingId(null);
       setName("");
       setInstitution("");
       setCurrentValue("");
@@ -158,6 +167,20 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
       setShowForm(false);
       await loadAll();
     }
+  };
+
+  const handleStartEdit = (it: BalanceSheetItem) => {
+    setEditingId(it.id);
+    setSubType(it.sub_type);
+    setName(it.name);
+    setInstitution(it.institution || "");
+    setCurrentValue(String(it.current_value ?? 0));
+    setOutstandingBalance(String(it.outstanding_balance ?? 0));
+    setCoverageAmount(it.coverage_amount ? String(it.coverage_amount) : "");
+    setInterestRate(it.interest_rate ? String(it.interest_rate) : "");
+    setMaturityDate(it.maturity_date || "");
+    setNomineeName(it.nominee_name || "");
+    setShowForm(true);
   };
 
   const handleDelete = async (itemId: number) => {
@@ -247,7 +270,7 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
             </div>
 
             {showForm && (
-              <form onSubmit={handleAdd} className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-4">
+              <form onSubmit={handleSave} className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-4">
                 <select
                   value={subType}
                   onChange={(e) => setSubType(e.target.value)}
@@ -323,13 +346,16 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
                 <div className="flex justify-end gap-2 sm:col-span-3">
                   <button
                     type="button"
-                    onClick={() => setShowForm(false)}
+                    onClick={() => {
+                      setShowForm(false);
+                      setEditingId(null);
+                    }}
                     className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
                   >
                     Cancel
                   </button>
                   <button type="submit" className="rounded bg-sky-600 px-3 py-1.5 text-xs font-medium text-white">
-                    Save Item
+                    {editingId ? "Update Item" : "Save Item"}
                   </button>
                 </div>
               </form>
@@ -369,13 +395,22 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
                         </td>
                         <td className="py-2 pr-3 text-slate-400">{it.maturity_date || "—"}</td>
                         <td className="py-2 text-right">
-                          <button
-                            onClick={() => handleDelete(it.id)}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
-                            title="Delete item"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => handleStartEdit(it)}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-400"
+                              title="Edit item"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(it.id)}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                              title="Delete item"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

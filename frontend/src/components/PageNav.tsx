@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Building2,
   DollarSign,
+  Flame,
   Landmark,
   LayoutDashboard,
   Scale,
@@ -28,6 +29,7 @@ const NAV_ITEMS: { id: PageId; label: string; icon: typeof LayoutDashboard }[] =
   { id: "wealth_history", label: "Net Worth History", icon: TrendingUp },
   { id: "intelligence", label: "Portfolio Intel", icon: Scale },
   { id: "planning", label: "Goals & Reports", icon: Target },
+  { id: "forecasting", label: "Forecast & Health", icon: Flame },
   { id: "audit", label: "Audit & Recon", icon: ShieldAlert },
   { id: "transactions", label: "Transactions", icon: ArrowLeftRight },
 ];
