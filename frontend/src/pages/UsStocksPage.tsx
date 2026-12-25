@@ -260,14 +260,15 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
       const totalVal = data.summary.current_value_usd || 0;
       const bySym: Record<
         string,
-        { name: string; value: number; invested: number; pnl: number; lots: number }
+        { name: string; value: number; invested: number; pnl: number; lots: number; shares: number }
       > = {};
       for (const p of data.positions) {
-        const b = (bySym[p.symbol] ??= { name: p.symbol, value: 0, invested: 0, pnl: 0, lots: 0 });
+        const b = (bySym[p.symbol] ??= { name: p.symbol, value: 0, invested: 0, pnl: 0, lots: 0, shares: 0 });
         b.value += p.market_value_usd;
         b.invested += p.cost_basis_usd;
         b.pnl += p.gain_loss_usd;
         b.lots += p.lots_count;
+        b.shares += p.quantity;
       }
       return Object.values(bySym)
         .sort((a, b) => b.value - a.value)
@@ -712,6 +713,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                   <th className="pb-2.5 font-medium">
                     {allocView === "source" ? "Source" : allocView === "symbol" ? "Symbol" : "Asset Class"}
                   </th>
+                  {allocView === "symbol" && <th className="pb-2.5 text-right font-medium">Shares</th>}
                   <th className="pb-2.5 text-right font-medium">Lots</th>
                   <th className="pb-2.5 text-right font-medium">Cost Basis (USD)</th>
                   <th className="pb-2.5 text-right font-medium">Market Value (USD)</th>
@@ -726,6 +728,11 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
                       <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: row.color }} />
                       {row.name}
                     </td>
+                    {allocView === "symbol" && (
+                      <td className="py-2.5 text-right text-slate-200">
+                        {Number(((row as { shares?: number }).shares ?? 0).toFixed(4)).toLocaleString()}
+                      </td>
+                    )}
                     <td className="py-2.5 text-right text-slate-300">{row.lots}</td>
                     <td className="py-2.5 text-right text-slate-300">{fmtUSD(row.invested)}</td>
                     <td className="py-2.5 text-right font-medium text-white">{fmtUSD(row.value)}</td>

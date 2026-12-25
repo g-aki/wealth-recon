@@ -104,3 +104,59 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `GET` | `/api/data-quality/issues` | List persisted data-quality issues | Query: `user_id`, `status`, `severity` |
 | `POST` | `/api/data-quality/scan` | Run deterministic anomaly & coverage scan and persist issues | Query: `user_id` |
 | `PATCH` | `/api/data-quality/issues/{issue_id}` | Acknowledge or resolve a data-quality issue | Query: `user_id`; JSON: `{ "status": string, "resolution_notes"?: string }` |
+
+
+---
+
+## 9. Balance Sheet, Dividends & Stock Compensation Analytics
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/balance-sheet/registry` | List supported balance sheet categories & sub-types (`FD`, `BOND`, `PPF`, `SSY`, `NPS`, `LOAN`, `INSURANCE`, `REAL_ESTATE`, `GOLD`) | — |
+| `GET` | `/api/balance-sheet/items` | List user's balance sheet items | Query: `user_id`, `category` |
+| `POST` | `/api/balance-sheet/items` | Add a balance sheet item | Query: `user_id`; JSON body |
+| `DELETE` | `/api/balance-sheet/items/{item_id}` | Delete a balance sheet item | Path: `item_id`; Query: `user_id` |
+| `GET` | `/api/balance-sheet/summary` | True Net Worth (`Gross Assets - Outstanding Liabilities`) & insurance coverage summary | Query: `user_id` |
+| `GET` | `/api/analytics/dividends` | Unified India + US dividend income & withholding tax analytics | Query: `user_id` |
+| `GET` | `/api/analytics/stock-comp` | RSU & ESPP stock compensation analytics (cost basis, market value, unrealized gain, concentration) | Query: `user_id` |
+
+
+---
+
+## 10. Historical Net Worth & Performance Attribution
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/wealth/history` | Monthly historical net worth (`ACTUAL` snapshots + `RECONSTRUCTED` cost-basis history) in INR & USD | Query: `user_id`, `months` (`3..120`, default `12`) |
+| `POST` | `/api/wealth/snapshots/capture` | Capture and persist an `ACTUAL` point-in-time net worth snapshot | Query: `user_id`, `granularity` (`DAILY`, `MONTHLY`, `YEARLY`) |
+| `GET` | `/api/analytics/attribution` | Wealth creation attribution (contributions, market appreciation, RSU/ESPP, FX impact, EPF, dividends, US XIRR) | Query: `user_id` |
+
+
+---
+
+## 11. Portfolio Intelligence (Overlap, Tax Harvesting & Rebalancing)
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/intelligence/disclosures` | Upload local mutual fund / ETF portfolio disclosures | Query: `user_id`; JSON: `{ "disclosures": [...] }` |
+| `GET` | `/api/intelligence/overlap` | Compute direct equity + mutual fund underlying stock & sector overlap | Query: `user_id` |
+| `GET` | `/api/intelligence/tax-simulation` | Read-only unrealized gains, ST/LT split, and tax-loss harvesting simulation | Query: `user_id` |
+| `GET` | `/api/intelligence/rebalance` | Portfolio rebalancing plan (`FRESH_INVESTMENT` or `BUY_SELL` mode) | Query: `user_id`, `mode` |
+| `POST` | `/api/intelligence/rebalance/targets` | Save user target allocations (must sum to 100%) | Query: `user_id`; JSON: `{ "targets": { ... } }` |
+
+
+---
+
+## 12. Goals, Alerts, Nominee Audit & Custom Reports
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/planning/goals` | List financial goals with Conservative/Base/Optimistic projections | Query: `user_id` |
+| `POST` | `/api/planning/goals` | Create a financial goal | Query: `user_id`; JSON body |
+| `DELETE` | `/api/planning/goals/{goal_id}` | Delete a financial goal | Path: `goal_id`; Query: `user_id` |
+| `GET` | `/api/planning/alerts` | Refresh and list upcoming maturity/expiry alerts | Query: `user_id`, `horizon_days` (default `90`) |
+| `PATCH` | `/api/planning/alerts/{alert_id}` | Dismiss an in-app alert | Path: `alert_id`; Query: `user_id` |
+| `GET` | `/api/planning/nominee-audit` | Informational nominee & succession completeness audit | Query: `user_id` |
+| `GET` | `/api/reports/configs` | List saved custom report configurations | Query: `user_id` |
+| `POST` | `/api/reports/configs` | Save a custom report configuration | Query: `user_id`; JSON: `{ "name", "sections", "filters" }` |
+| `POST` | `/api/reports/generate` | Generate a structured multi-section personal wealth report | Query: `user_id`; JSON: `{ "sections": [...] }` |

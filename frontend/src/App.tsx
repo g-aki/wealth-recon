@@ -5,11 +5,15 @@ import UserPortfolioModal from "./components/UserPortfolioModal";
 import { usePortfolioData } from "./hooks/usePortfolioData";
 import { useTheme } from "./hooks/useTheme";
 import AuditPage from "./pages/AuditPage";
+import BalanceSheetPage from "./pages/BalanceSheetPage";
 import EpfPage from "./pages/EpfPage";
 import IndianBrokersHub from "./pages/IndianBrokersHub";
+import IntelligencePage from "./pages/IntelligencePage";
 import OverviewPage from "./pages/OverviewPage";
+import PlanningPage from "./pages/PlanningPage";
 import TransactionsPage from "./pages/TransactionsPage";
 import UsStocksPage from "./pages/UsStocksPage";
+import WealthHistoryPage from "./pages/WealthHistoryPage";
 import { BrokerTabId, PageId } from "./types";
 
 export default function App() {
@@ -267,6 +271,14 @@ export default function App() {
         {activePage === "epf" && (
           <EpfPage data={epfSummary} userId={activeUserId} onOpenUpload={() => setUserModalOpen(true)} />
         )}
+
+        {activePage === "balance_sheet" && <BalanceSheetPage userId={activeUserId} />}
+
+        {activePage === "wealth_history" && <WealthHistoryPage userId={activeUserId} />}
+
+        {activePage === "intelligence" && <IntelligencePage userId={activeUserId} />}
+
+        {activePage === "planning" && <PlanningPage userId={activeUserId} />}
 
         {activePage === "us_stocks" && <UsStocksPage data={usPortfolio} xirr={xirr} />}
 

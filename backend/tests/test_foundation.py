@@ -55,12 +55,12 @@ class _FakeMigrationConn:
 
 
 def test_migration_file_exists_and_apply_migrations_is_idempotent():
-    mig_file = MIGRATIONS_DIR / "001_phase1_foundation.sql"
+    mig_file = MIGRATIONS_DIR / "001_foundation.sql"
     assert mig_file.exists()
 
     conn = _FakeMigrationConn()
     first = apply_migrations(conn)  # type: ignore[arg-type]
-    assert "001_phase1_foundation.sql" in first
+    assert "001_foundation.sql" in first
 
     # Second run skips already applied migrations
     second = apply_migrations(conn)  # type: ignore[arg-type]

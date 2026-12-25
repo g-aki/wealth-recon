@@ -333,7 +333,7 @@ export interface HoldingHorizonAnalysis {
 }
 
 export type BrokerTabId = "all" | "groww" | "paytm" | "zerodha" | "cams" | "cdsl_cas";
-export type PageId = "all" | "brokers" | "us_stocks" | "epf" | "audit" | "transactions";
+export type PageId = "all" | "brokers" | "us_stocks" | "epf" | "balance_sheet" | "wealth_history" | "intelligence" | "planning" | "audit" | "transactions";
 
 export interface UsPosition {
   symbol: string;
