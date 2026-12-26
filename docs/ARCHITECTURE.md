@@ -8,29 +8,30 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 
 ```mermaid
 flowchart TD
-    UI["React + Vite + Tailwind UI (frontend/)\nLazy-Loaded Domain Pages | Typed API Client (api/client.ts)"] -->|REST JSON /api/*| API["FastAPI App (backend/app/main.py)\nlifespan startup + 6 APIRouter Modules (routers/)"]
+    UI["React + Vite + Tailwind UI<br/>Lazy-Loaded Pages and Typed API Client"] -->|"REST JSON /api/*"| API["FastAPI App (main.py)<br/>lifespan startup and 6 APIRouters"]
+
+    API -->|"/upload/preview, /upload/commit, /ingest/sync"| ING
 
     subgraph Ingestion["Pluggable Two-Step Ingestion Pipeline"]
-        API -->|"/upload/preview, /upload/commit & /ingest/sync"| ING["ingest.py + privacy.py (PII Masking)"]
-        ING --> REG["Parser Registry (parsers/base.py & parsers/salary/)"]
+        ING["ingest.py + privacy.py (PII Masking)"] --> REG["Parser Registry (parsers/base.py, parsers/salary/)"]
         REG --> P1["Indian Brokers: Groww, Paytm, Zerodha"]
-        REG --> P2["Depositories & RTAs: CDSL CAS, CAMS"]
+        REG --> P2["Depositories and RTAs: CDSL CAS, CAMS"]
         REG --> P3["Foreign Stocks: Schwab, Fidelity"]
-        REG --> P4["Banks, EPF & Salary: HDFC/IDFC/SBI, EPFO, Payslips"]
+        REG --> P4["Banks, EPF, Salary: HDFC, IDFC, SBI, EPFO, Payslips"]
     end
 
-    subgraph Storage["PostgreSQL (wealth_recon_db) — ThreadedConnectionPool"]
-        DB[("25 Tables & Indexes in backend/schema.sql\n(See docs/DATABASE.md)")]
+    subgraph Storage["PostgreSQL (wealth_recon_db)"]
+        DB[("25 Tables and Indexes in backend/schema.sql<br/>ThreadedConnectionPool and execute_batch")]
     end
 
-    subgraph Engines["Audit, Analytics & Planning Engines"]
-        E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow, Capital Gains & FX (analytics.py, fx_rates.py)\n3-Way Bank Audit | Indian & US FIFO | XIRR | bisect_right SBI TT"]
-        E3["EPF & Salary (epf/, salary/)\nForm 31/19/10C/10D | Sec 192A | Bank & RSU Recon | Anomalies"]
-        E4["Net Worth, Intelligence & Planning\nbalance_sheet.py | wealth_history.py | intelligence.py | planning.py | forecasting.py"]
+    subgraph Engines["Audit, Analytics and Planning Engines"]
+        E1["Cross-Source Reconciliation (compare.py)<br/>Groww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
+        E2["Cashflow, Capital Gains and FX (analytics.py, fx_rates.py)<br/>3-Way Bank Audit | Indian and US FIFO | XIRR | SBI TT"]
+        E3["EPF and Salary (epf/, salary/)<br/>Form 31, 19, 10C, 10D | Sec 192A | Bank and RSU Recon"]
+        E4["Net Worth, Intelligence and Planning<br/>balance_sheet.py | wealth_history.py | intelligence.py | planning.py | forecasting.py"]
     end
 
-    ING -->|SHA-256 Idempotent Batch Insert| DB
+    ING -->|"SHA-256 Idempotent Batch Insert"| DB
     DB --> E1
     DB --> E2
     DB --> E3
@@ -45,7 +46,7 @@ flowchart TD
 
 ## 2. Database Schema (`backend/schema.sql`)
 
-All tables are scoped by `user_id` for strict multi-profile isolation and linked to `source_files` for `SHA-256` deduplication and clean re-syncing. For the complete 23-table schema, constraints, and index reference, see [DATABASE.md](DATABASE.md).
+All tables are scoped by `user_id` for strict multi-profile isolation and linked to `source_files` for `SHA-256` deduplication and clean re-syncing. For the complete 25-table schema, constraints, and index reference, see [DATABASE.md](DATABASE.md).
 
 ```mermaid
 erDiagram
@@ -117,11 +118,11 @@ erDiagram
     us_stock_lots {
         int id PK
         int user_id FK
-        text broker
+        text broker_platform
         text symbol
-        date acquisition_date
+        date acquired_date
         numeric quantity
-        numeric cost_basis_total
+        numeric cost_basis
         numeric market_value
     }
     bank_transactions {
@@ -149,14 +150,6 @@ erDiagram
         numeric ee_withdrawal
         numeric er_withdrawal
     }
-    fx_rates {
-        int id PK
-        date rate_date
-        text currency
-        numeric tt_buy
-        numeric tt_sell
-        text source
-    }
 ```
 
 ---
@@ -178,10 +171,10 @@ erDiagram
 ### A. 3-Way Bank ↔ Broker ↔ Holdings Cashflow Audit
 ```mermaid
 flowchart LR
-    B["Leg 1: Bank Statements\n(HDFC, IDFC FIRST, SBI)"] -->|"Pre-pass: Exact Ref / Bank Reversals\n-> SETTLED"| S["SETTLED\n(Excluded from Net Outflow)"]
-    B -->|"Match Deposit/Withdrawal\n(±3 days)"| L["Leg 2: Broker Fund Ledgers\n(Groww, Paytm Money)"]
-    B -->|"Fallback: Direct UPI MF BUY/SELL\n(0.02% stamp-duty tolerance)"| O["Direct Orders\n(MF + IPO/Bond/NFO)"]
-    L --> H["Leg 3: Active Holdings + Idle Cash"]
+    B["Leg 1: Bank Statements<br/>(HDFC, IDFC FIRST, SBI)"] -->|"Pre-pass: Exact Ref or Reversal to SETTLED"| S["SETTLED<br/>(Excluded from Net Outflow)"]
+    B -->|"Match Deposit/Withdrawal (+/- 3 days)"| L["Leg 2: Broker Fund Ledgers<br/>(Groww, Paytm Money)"]
+    B -->|"Fallback: Direct UPI MF BUY/SELL"| O["Direct Orders<br/>(MF, IPO, Bond, NFO)"]
+    L --> H["Leg 3: Active Holdings and Idle Cash"]
     O --> H
 ```
 
