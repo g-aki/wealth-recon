@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
+import { apiPost } from "./api/client";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import { usePortfolioData } from "./hooks/usePortfolioData";
@@ -73,15 +74,10 @@ export default function App() {
         asset_type: syncAssetType,
         force: "true",
       });
-      const res = await fetch(`/api/ingest/sync?${params.toString()}`, { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        setSyncMessage(
-          `Re-synced ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
-        );
-      } else {
-        setSyncMessage(`Sync failed (HTTP ${res.status}). Please check backend logs.`);
-      }
+      const data = await apiPost<{ imported_files: number }>(`/api/ingest/sync?${params.toString()}`);
+      setSyncMessage(
+        `Re-synced ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
+      );
       await fetchUsers();
       await fetchAll(activeUserId);
     } catch (err) {

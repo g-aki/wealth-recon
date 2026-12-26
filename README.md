@@ -39,7 +39,8 @@
 wealth-recon/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI REST API endpoints (lifespan startup)
+│   │   ├── main.py              # FastAPI app initialization, CORS & lifespan startup
+│   │   ├── routers/             # Modular FastAPI APIRouter modules (users_ingest, portfolio, audit_analytics, us_epf, wealth_planning, salary)
 │   │   ├── db.py                # PostgreSQL ThreadedConnectionPool, batching & versioned migrations
 │   │   ├── privacy.py           # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
 │   │   ├── ingest.py            # Staged preview, SHA-256 idempotent ingestion & US lot snapshot replacement
@@ -58,7 +59,8 @@ wealth-recon/
 │   ├── public/                  # Static assets (favicon.svg)
 │   ├── src/
 │   │   ├── App.tsx              # Lazy-loaded route views, user switcher, theme toggle, re-sync controls
-│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub, Foreign Stocks, EPF, Salary, Balance Sheet, Planning, Forecasting, Intelligence, Audit, Transactions
+│   │   ├── api/                 # Shared typed REST API client & ApiError handling
+│   │   ├── pages/               # Domain pages & decomposed sub-views (salary/, us_stocks/, audit/, etc.)
 │   │   └── components/          # Theme-aware ChartTooltip, Yearly Purchases, Capital Gains, Upload Review Modal
 │   └── package.json
 ├── start.sh                     # Convenience dev script (starts backend :8000 and frontend :5173)

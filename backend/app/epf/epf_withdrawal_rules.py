@@ -6,10 +6,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
+import re
 from typing import Any, Dict, List, Optional
 
 
 TWO_PLACES = Decimal("0.01")
+_OLD_MEMBER_ID_RE = re.compile(r"Old\s*Member\s*Id[-\s]*:\s*([A-Z0-9/\-]+)", re.I)
 
 
 def d2(val: Any) -> Decimal:

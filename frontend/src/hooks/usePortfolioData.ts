@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiGet } from "../api/client";
 import {
   AssetAllocation,
   CashflowReconciliation,
@@ -58,14 +59,11 @@ export function usePortfolioData() {
 
   const fetchUsers = useCallback(async () => {
     try {
-      const res = await fetch("/api/users");
-      if (res.ok) {
-        const data = await res.json();
-        const list: UserProfile[] = data.users ?? [];
-        setUsers(list);
-        if (list.length > 0 && !list.some((u) => u.id === activeUserId)) {
-          setActiveUserId(list[0].id);
-        }
+      const data = await apiGet<{ users?: UserProfile[] }>("/api/users");
+      const list: UserProfile[] = data.users ?? [];
+      setUsers(list);
+      if (list.length > 0 && !list.some((u) => u.id === activeUserId)) {
+        setActiveUserId(list[0].id);
       }
     } catch {
       // ignore transient user fetch error
@@ -82,64 +80,6 @@ export function usePortfolioData() {
     setError(null);
     try {
       const q = `user_id=${uid}`;
-      const [
-        sumRes,
-        holdRes,
-        txRes,
-        cmpRes,
-        ledRes,
-        lnkRes,
-        tlRes,
-        prRes,
-        gsaRes,
-        pmfRes,
-        horRes,
-        usRes,
-        xirrRes,
-        cfRes,
-        casRes,
-        epfRes,
-        icgRes,
-      ] = await Promise.all([
-        fetch(`/api/dashboard/summary?${q}`, { signal }),
-        fetch(`/api/holdings?source_system=All&${q}`, { signal }),
-        fetch(`/api/transactions?source_system=All&${q}`, { signal }),
-        fetch(`/api/compare/mf?${q}`, { signal }),
-        fetch(`/api/fund-ledger?${q}`, { signal }),
-        fetch(`/api/transactions/linked-mf?${q}`, { signal }),
-        fetch(`/api/audit/timeline-coverage?${q}`, { signal }),
-        fetch(`/api/audit/paytm-reconciliation?${q}`, { signal }),
-        fetch(`/api/audit/groww-stocks?${q}`, { signal }),
-        fetch(`/api/audit/paytm-mf?${q}`, { signal }),
-        fetch(`/api/analytics/holding-horizon?${q}`, { signal }),
-        fetch(`/api/us/portfolio?${q}`, { signal }),
-        fetch(`/api/analytics/xirr?${q}`, { signal }),
-        fetch(`/api/audit/cashflow-reconciliation?${q}`, { signal }),
-        fetch(`/api/audit/cdsl-cas?${q}`, { signal }),
-        fetch(`/api/epf/summary?${q}`, { signal }),
-        fetch(`/api/analytics/indian-capital-gains?${q}`, { signal }),
-      ]);
-      if (
-        !sumRes.ok ||
-        !holdRes.ok ||
-        !txRes.ok ||
-        !cmpRes.ok ||
-        !ledRes.ok ||
-        !lnkRes.ok ||
-        !tlRes.ok ||
-        !prRes.ok ||
-        !gsaRes.ok ||
-        !pmfRes.ok ||
-        !horRes.ok ||
-        !usRes.ok ||
-        !xirrRes.ok ||
-        !cfRes.ok ||
-        !casRes.ok ||
-        !epfRes.ok ||
-        !icgRes.ok
-      ) {
-        throw new Error("Failed to load portfolio data from API");
-      }
       const [
         sumData,
         holdData,
@@ -159,23 +99,23 @@ export function usePortfolioData() {
         epfData,
         icgData,
       ] = await Promise.all([
-        sumRes.json(),
-        holdRes.json(),
-        txRes.json(),
-        cmpRes.json(),
-        ledRes.json(),
-        lnkRes.json(),
-        tlRes.json(),
-        prRes.json(),
-        gsaRes.json(),
-        pmfRes.json(),
-        horRes.json(),
-        usRes.json(),
-        xirrRes.json(),
-        cfRes.json(),
-        casRes.json(),
-        epfRes.json(),
-        icgRes.json(),
+        apiGet<any>(`/api/dashboard/summary?${q}`, signal),
+        apiGet<{ items: Holding[] }>(`/api/holdings?source_system=All&${q}`, signal),
+        apiGet<{ items: Transaction[] }>(`/api/transactions?source_system=All&${q}`, signal),
+        apiGet<ComparisonData>(`/api/compare/mf?${q}`, signal),
+        apiGet<{ items: FundLedgerRow[] }>(`/api/fund-ledger?${q}`, signal),
+        apiGet<{ items: LinkedMFItem[]; summary: LinkedMFSummary }>(`/api/transactions/linked-mf?${q}`, signal),
+        apiGet<TimelineCoverage>(`/api/audit/timeline-coverage?${q}`, signal),
+        apiGet<PaytmReconciliation>(`/api/audit/paytm-reconciliation?${q}`, signal),
+        apiGet<GrowwStocksAudit>(`/api/audit/groww-stocks?${q}`, signal),
+        apiGet<PaytmMfAudit>(`/api/audit/paytm-mf?${q}`, signal),
+        apiGet<HoldingHorizonAnalysis>(`/api/analytics/holding-horizon?${q}`, signal),
+        apiGet<UsPortfolioData>(`/api/us/portfolio?${q}`, signal),
+        apiGet<XirrAnalysis>(`/api/analytics/xirr?${q}`, signal),
+        apiGet<CashflowReconciliation>(`/api/audit/cashflow-reconciliation?${q}`, signal),
+        apiGet<CdslCasReconciliation>(`/api/audit/cdsl-cas?${q}`, signal),
+        apiGet<EpfSummaryData>(`/api/epf/summary?${q}`, signal),
+        apiGet<IndianCapitalGainsData>(`/api/analytics/indian-capital-gains?${q}`, signal),
       ]);
 
       setKpis(sumData.kpis);
