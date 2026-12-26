@@ -111,9 +111,20 @@ export default function GrowwPage({
     });
   }, [growwTxs, orderAssetFilter, orderTypeFilter, search]);
 
-  const totalInv = growwHoldings.reduce((a, h) => a + Number(h.invested_value), 0);
-  const totalCur = growwHoldings.reduce((a, h) => a + Number(h.current_value), 0);
-  const totalPnl = growwHoldings.reduce((a, h) => a + Number(h.unrealized_pnl), 0);
+  const { totalInv, totalCur, totalPnl, externalMfCount } = useMemo(
+    () =>
+      growwHoldings.reduce(
+        (acc, h) => {
+          acc.totalInv += Number(h.invested_value);
+          acc.totalCur += Number(h.current_value);
+          acc.totalPnl += Number(h.unrealized_pnl);
+          if (h.source_platform === "External") acc.externalMfCount += 1;
+          return acc;
+        },
+        { totalInv: 0, totalCur: 0, totalPnl: 0, externalMfCount: 0 }
+      ),
+    [growwHoldings]
+  );
   const growwAllocation = useMemo(() => computeAllocation(growwHoldings), [growwHoldings]);
 
   const activeListForPager = useMemo<any[]>(() => {
@@ -133,8 +144,7 @@ export default function GrowwPage({
           <div className="text-xs uppercase text-slate-400">Groww Statement Invested</div>
           <div className="mt-2 text-2xl font-bold text-white">{fmtINR(totalInv)}</div>
           <div className="mt-1 text-xs text-slate-400">
-            {growwHoldings.length} holdings (incl.{" "}
-            {growwHoldings.filter((h) => h.source_platform === "External").length} External MFs)
+            {growwHoldings.length} holdings (incl. {externalMfCount} External MFs)
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">

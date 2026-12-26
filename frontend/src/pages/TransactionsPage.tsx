@@ -191,17 +191,19 @@ export default function TransactionsPage({
 
         {/* Filtered Buy/Sell Summary Strip */}
         {(() => {
-          const rows =
-            view === "linked_mf"
-              ? filteredLinkedMF.map((r) => ({ type: r.transaction_type, amt: Number(r.gross_amount || 0) }))
-              : filteredRaw.map((r) => ({ type: r.transaction_type, amt: Number(r.gross_amount || 0) }));
-          const buyTotal = rows.filter((r) => r.type === "BUY").reduce((a, r) => a + r.amt, 0);
-          const sellTotal = rows.filter((r) => r.type === "SELL").reduce((a, r) => a + r.amt, 0);
+          const list = view === "linked_mf" ? filteredLinkedMF : filteredRaw;
+          let buyTotal = 0;
+          let sellTotal = 0;
+          for (const r of list) {
+            const amt = Number(r.gross_amount || 0);
+            if (r.transaction_type === "BUY") buyTotal += amt;
+            else if (r.transaction_type === "SELL") sellTotal += amt;
+          }
           return (
             <div className="grid grid-cols-2 gap-3 border-b border-slate-800 bg-slate-950/40 px-5 py-3 text-xs sm:grid-cols-4">
               <div>
                 <span className="text-slate-400">Records Shown: </span>
-                <span className="font-semibold text-white">{fmtNum(rows.length, 0)}</span>
+                <span className="font-semibold text-white">{fmtNum(list.length, 0)}</span>
               </div>
               <div>
                 <span className="text-slate-400">Total Buy / Purchase: </span>

@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import json
 import re
 import shutil
@@ -58,7 +59,7 @@ from app.wealth_history import (
     get_wealth_history,
 )
 from app.epf.epf_eligibility_engine import evaluate_epf_eligibility
-from app.fx_rates import get_fx_resolver, list_fx_rates, upsert_fx_rates
+from app.fx_rates import ensure_fx_rates_seeded, get_fx_resolver, list_fx_rates, upsert_fx_rates
 from app.compare import (
     compare_mf_sources,
     get_cdsl_cas_reconciliation,
@@ -118,7 +119,15 @@ from app.salary.service import (
     save_component_mapping,
 )
 
-app = FastAPI(title="Wealth Recon API", version="0.2.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    ensure_fx_rates_seeded()
+    ingest_directory()
+    yield
+
+
+app = FastAPI(title="Wealth Recon API", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -127,12 +136,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    init_db()
-    ingest_directory()
 
 
 @app.get("/api/health")

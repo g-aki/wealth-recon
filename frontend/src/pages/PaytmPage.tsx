@@ -69,56 +69,71 @@ export default function PaytmPage({
   const mfOrders = useMemo(() => transactions.filter((t) => t.source_system === "Paytm_PDF"), [transactions]);
   const paytmLedger = useMemo(() => fundLedger.filter((l) => l.source_platform === "Paytm Money"), [fundLedger]);
 
-  const mfInv = paytmMfHoldings.reduce((a, h) => a + Number(h.invested_value), 0);
-  const mfCur = paytmMfHoldings.reduce((a, h) => a + Number(h.current_value), 0);
-  const stInv = paytmStockHoldings.reduce((a, h) => a + Number(h.invested_value), 0);
-  const stCur = paytmStockHoldings.reduce((a, h) => a + Number(h.current_value), 0);
+  const { mfInv, mfCur } = useMemo(
+    () =>
+      paytmMfHoldings.reduce(
+        (acc, h) => {
+          acc.mfInv += Number(h.invested_value);
+          acc.mfCur += Number(h.current_value);
+          return acc;
+        },
+        { mfInv: 0, mfCur: 0 }
+      ),
+    [paytmMfHoldings]
+  );
+  const { stInv, stCur } = useMemo(
+    () =>
+      paytmStockHoldings.reduce(
+        (acc, h) => {
+          acc.stInv += Number(h.invested_value);
+          acc.stCur += Number(h.current_value);
+          return acc;
+        },
+        { stInv: 0, stCur: 0 }
+      ),
+    [paytmStockHoldings]
+  );
   const paytmAllocation = useMemo(
     () => computeAllocation([...paytmMfHoldings, ...paytmStockHoldings]),
     [paytmMfHoldings, paytmStockHoldings]
   );
 
-  const filterList = <T extends { instrument_name: string; asset_class?: string }>(
-    list: T[],
-    applyAssetFilter = false
-  ) => {
+  const assetFilterSet = useMemo(() => new Set(assetFilter), [assetFilter]);
+  const txTypeFilterSet = useMemo(() => new Set(txTypeFilter), [txTypeFilter]);
+  const searchLower = search.trim().toLowerCase();
+
+  const activeHoldings = useMemo(() => {
+    const list = subTab === "mf" ? paytmMfHoldings : paytmStockHoldings;
+    const applyAssetFilter = subTab !== "mf";
     return list.filter((x) => {
-      if (applyAssetFilter && x.asset_class && assetFilter.length > 0 && !assetFilter.includes(x.asset_class)) {
+      if (applyAssetFilter && x.asset_class && assetFilterSet.size > 0 && !assetFilterSet.has(x.asset_class)) {
         return false;
       }
-      if (search.trim()) {
-        if (!x.instrument_name.toLowerCase().includes(search.toLowerCase())) return false;
+      if (searchLower && !x.instrument_name.toLowerCase().includes(searchLower)) {
+        return false;
       }
       return true;
     });
-  };
+  }, [subTab, paytmMfHoldings, paytmStockHoldings, assetFilterSet, searchLower]);
 
-  const filterOrders = (list: Transaction[], applyAssetFilter: boolean) => {
+  const activeOrders = useMemo(() => {
+    const list = subTab === "eq_orders" ? eqOrders : subTab === "ats" ? atsOrders : mfOrders;
+    const applyAssetFilter = subTab === "eq_orders" || subTab === "ats";
     return list.filter((t) => {
-      if (applyAssetFilter && assetFilter.length > 0 && !assetFilter.includes(t.asset_class)) {
+      if (applyAssetFilter && assetFilterSet.size > 0 && !assetFilterSet.has(t.asset_class)) {
         return false;
       }
-      if (txTypeFilter.length > 0 && !txTypeFilter.includes(t.transaction_type)) {
+      if (txTypeFilterSet.size > 0 && !txTypeFilterSet.has(t.transaction_type)) {
         return false;
       }
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        if (!`${t.instrument_name} ${t.isin ?? ""} ${t.folio_no ?? ""}`.toLowerCase().includes(q)) {
+      if (searchLower) {
+        if (!`${t.instrument_name} ${t.isin ?? ""} ${t.folio_no ?? ""}`.toLowerCase().includes(searchLower)) {
           return false;
         }
       }
       return true;
     });
-  };
-
-  const activeHoldings =
-    subTab === "mf" ? filterList(paytmMfHoldings, false) : filterList(paytmStockHoldings, true);
-  const activeOrders =
-    subTab === "eq_orders"
-      ? filterOrders(eqOrders, true)
-      : subTab === "ats"
-      ? filterOrders(atsOrders, true)
-      : filterOrders(mfOrders, false);
+  }, [subTab, eqOrders, atsOrders, mfOrders, assetFilterSet, txTypeFilterSet, searchLower]);
 
   const activeListForPager = useMemo<any[]>(() => {
     if (subTab === "mf" || subTab === "stocks") return activeHoldings;

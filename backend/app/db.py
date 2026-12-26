@@ -1,10 +1,12 @@
 import datetime
 import os
 from pathlib import Path
+import threading
 from typing import Any, Optional, Sequence
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2 import pool as pg_pool
+from psycopg2.extras import RealDictCursor, execute_batch
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -68,14 +70,24 @@ class PgCursor:
 class PgConnection:
     """PostgreSQL connection wrapper compatible with existing execute/commit/close call sites."""
 
-    def __init__(self, raw_conn):
+    def __init__(self, raw_conn, pool: Optional[pg_pool.ThreadedConnectionPool] = None):
         self._conn = raw_conn
+        self._pool = pool
+        self._closed = False
+
+    def __enter__(self) -> "PgConnection":
+        return self
+
+    def __exit__(self, exc_type, _exc_val, _exc_tb) -> None:
+        if exc_type is not None:
+            self.rollback()
+        self.close()
 
     def execute(self, sql: str, params: Optional[Sequence[Any]] = None) -> PgCursor:
         pg_sql = sql.replace("?", "%s")
         stripped = pg_sql.lstrip()
         upper = stripped.upper()
-        is_insert = upper.startswith("INSERT INTO ") and "RETURNING " not in upper
+        is_insert = upper.startswith("INSERT INTO ") and "RETURNING " not in upper and "ON CONFLICT" not in upper
 
         if is_insert:
             pg_sql = pg_sql.rstrip().rstrip(";") + " RETURNING id"
@@ -89,6 +101,13 @@ class PgConnection:
                 wrapper.lastrowid = int(row["id"])
         return wrapper
 
+    def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> None:
+        if not params_seq:
+            return
+        pg_sql = sql.replace("?", "%s")
+        cur = self._conn.cursor()
+        execute_batch(cur, pg_sql, params_seq, page_size=200)
+
     def executescript(self, script: str) -> None:
         cur = self._conn.cursor()
         cur.execute(script)
@@ -97,26 +116,72 @@ class PgConnection:
         self._conn.commit()
 
     def rollback(self) -> None:
-        self._conn.rollback()
+        if not self._conn.closed:
+            self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._pool is not None:
+            try:
+                if not self._conn.closed:
+                    self._conn.rollback()
+                self._pool.putconn(self._conn)
+            except Exception:
+                self._conn.close()
+            finally:
+                _POOL_SEM.release()
+        else:
+            self._conn.close()
+
+
+_POOL: Optional[pg_pool.ThreadedConnectionPool] = None
+_POOL_LOCK = threading.Lock()
+_POOL_MAX = 32
+_POOL_SEM = threading.BoundedSemaphore(_POOL_MAX)
+
+
+def _get_pool() -> pg_pool.ThreadedConnectionPool:
+    global _POOL
+    if _POOL is None or _POOL.closed:
+        with _POOL_LOCK:
+            if _POOL is None or _POOL.closed:
+                if DATABASE_URL:
+                    _POOL = pg_pool.ThreadedConnectionPool(1, _POOL_MAX, dsn=DATABASE_URL)
+                else:
+                    kwargs: dict[str, Any] = {
+                        "host": PG_HOST,
+                        "port": PG_PORT,
+                        "dbname": PG_DATABASE,
+                        "user": PG_USER,
+                    }
+                    if PG_PASSWORD:
+                        kwargs["password"] = PG_PASSWORD
+                    _POOL = pg_pool.ThreadedConnectionPool(1, _POOL_MAX, **kwargs)
+    return _POOL
 
 
 def get_connection(_db_path: Any = None) -> PgConnection:
+    conn_pool = _get_pool()
+    if _POOL_SEM.acquire(timeout=10):
+        try:
+            return PgConnection(conn_pool.getconn(), pool=conn_pool)
+        except Exception:
+            _POOL_SEM.release()
+            raise
+    # Fallback unpooled connection if pool is saturated
     if DATABASE_URL:
-        raw = psycopg2.connect(DATABASE_URL)
-    else:
-        kwargs: dict[str, Any] = {
-            "host": PG_HOST,
-            "port": PG_PORT,
-            "dbname": PG_DATABASE,
-            "user": PG_USER,
-        }
-        if PG_PASSWORD:
-            kwargs["password"] = PG_PASSWORD
-        raw = psycopg2.connect(**kwargs)
-    return PgConnection(raw)
+        return PgConnection(psycopg2.connect(DATABASE_URL))
+    kwargs: dict[str, Any] = {
+        "host": PG_HOST,
+        "port": PG_PORT,
+        "dbname": PG_DATABASE,
+        "user": PG_USER,
+    }
+    if PG_PASSWORD:
+        kwargs["password"] = PG_PASSWORD
+    return PgConnection(psycopg2.connect(**kwargs))
 
 
 def apply_migrations(conn: PgConnection) -> list[str]:

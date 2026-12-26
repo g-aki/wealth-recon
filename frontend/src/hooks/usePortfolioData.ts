@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AssetAllocation,
   CashflowReconciliation,
@@ -54,7 +54,9 @@ export function usePortfolioData() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchUsers = async () => {
+  const abortRef = useRef<AbortController | null>(null);
+
+  const fetchUsers = useCallback(async () => {
     try {
       const res = await fetch("/api/users");
       if (res.ok) {
@@ -68,9 +70,14 @@ export function usePortfolioData() {
     } catch {
       // ignore transient user fetch error
     }
-  };
+  }, [activeUserId]);
 
-  const fetchAll = async (uid: number = activeUserId) => {
+  const fetchAll = useCallback(async (uid: number = activeUserId) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     setLoading(true);
     setError(null);
     try {
@@ -94,23 +101,23 @@ export function usePortfolioData() {
         epfRes,
         icgRes,
       ] = await Promise.all([
-        fetch(`/api/dashboard/summary?${q}`),
-        fetch(`/api/holdings?source_system=All&${q}`),
-        fetch(`/api/transactions?source_system=All&${q}`),
-        fetch(`/api/compare/mf?${q}`),
-        fetch(`/api/fund-ledger?${q}`),
-        fetch(`/api/transactions/linked-mf?${q}`),
-        fetch(`/api/audit/timeline-coverage?${q}`),
-        fetch(`/api/audit/paytm-reconciliation?${q}`),
-        fetch(`/api/audit/groww-stocks?${q}`),
-        fetch(`/api/audit/paytm-mf?${q}`),
-        fetch(`/api/analytics/holding-horizon?${q}`),
-        fetch(`/api/us/portfolio?${q}`),
-        fetch(`/api/analytics/xirr?${q}`),
-        fetch(`/api/audit/cashflow-reconciliation?${q}`),
-        fetch(`/api/audit/cdsl-cas?${q}`),
-        fetch(`/api/epf/summary?${q}`),
-        fetch(`/api/analytics/indian-capital-gains?${q}`),
+        fetch(`/api/dashboard/summary?${q}`, { signal }),
+        fetch(`/api/holdings?source_system=All&${q}`, { signal }),
+        fetch(`/api/transactions?source_system=All&${q}`, { signal }),
+        fetch(`/api/compare/mf?${q}`, { signal }),
+        fetch(`/api/fund-ledger?${q}`, { signal }),
+        fetch(`/api/transactions/linked-mf?${q}`, { signal }),
+        fetch(`/api/audit/timeline-coverage?${q}`, { signal }),
+        fetch(`/api/audit/paytm-reconciliation?${q}`, { signal }),
+        fetch(`/api/audit/groww-stocks?${q}`, { signal }),
+        fetch(`/api/audit/paytm-mf?${q}`, { signal }),
+        fetch(`/api/analytics/holding-horizon?${q}`, { signal }),
+        fetch(`/api/us/portfolio?${q}`, { signal }),
+        fetch(`/api/analytics/xirr?${q}`, { signal }),
+        fetch(`/api/audit/cashflow-reconciliation?${q}`, { signal }),
+        fetch(`/api/audit/cdsl-cas?${q}`, { signal }),
+        fetch(`/api/epf/summary?${q}`, { signal }),
+        fetch(`/api/analytics/indian-capital-gains?${q}`, { signal }),
       ]);
       if (
         !sumRes.ok ||
@@ -192,20 +199,28 @@ export function usePortfolioData() {
       setEpfSummary(epfData);
       setIndianCapGains(icgData);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
-  };
+  }, [activeUserId]);
 
   useEffect(() => {
     fetchUsers();
-  }, []);
+  }, [fetchUsers]);
 
   useEffect(() => {
     localStorage.setItem("wealth_recon_user_id", String(activeUserId));
     fetchAll(activeUserId);
-  }, [activeUserId]);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [activeUserId, fetchAll]);
 
   return {
     users,

@@ -9,32 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pdfplumber
 
+from app.privacy import mask_identifier, mask_pan
+
 
 # ---------------------------------------------------------------------------
-# PII Masking & Decimal Helpers
+# Decimal Helpers
 # ---------------------------------------------------------------------------
-
-
-def mask_pan(value: Optional[str]) -> Optional[str]:
-    """Mask PAN keeping only last 4 characters (e.g., XXXXX1234X -> XXXXXX234X)."""
-    if not value:
-        return None
-    cleaned = re.sub(r"\s+", "", value.strip().upper())
-    if len(cleaned) <= 4:
-        return "X" * len(cleaned)
-    return ("X" * (len(cleaned) - 4)) + cleaned[-4:]
-
-
-def mask_identifier(value: Optional[str], visible_tail: int = 4) -> Optional[str]:
-    """Mask sensitive IDs (bank account, UAN, employee code, PF number) keeping only tail."""
-    if not value:
-        return None
-    cleaned = value.strip()
-    if not cleaned:
-        return None
-    if len(cleaned) <= visible_tail:
-        return "X" * len(cleaned)
-    return ("X" * (len(cleaned) - visible_tail)) + cleaned[-visible_tail:]
 
 
 def to_decimal(value: Any, default: Optional[Decimal] = None) -> Optional[Decimal]:

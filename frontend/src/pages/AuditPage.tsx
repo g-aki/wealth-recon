@@ -517,10 +517,11 @@ export default function AuditPage({
                 `Paytm Money Fund Ledger Coverage ${timeline.paytm_fund_ledger.files.map((f) => f.filename).join(" ")}`,
                 timeline.paytm_fund_ledger.missing_gaps.length > 0
               );
+            const fyFilterSet = new Set(timelineFyFilter);
             const visibleBanks = bankTimelines.filter((b) => {
               if (
-                timelineFyFilter.length > 0 &&
-                !b.covered_fys.some((fy) => timelineFyFilter.includes(fy))
+                fyFilterSet.size > 0 &&
+                !b.covered_fys.some((fy) => fyFilterSet.has(fy))
               ) {
                 return false;
               }
@@ -530,9 +531,9 @@ export default function AuditPage({
                 b.missing_gaps.length > 0
               );
             });
-            const matrixFys = (
-              timelineFyFilter.length > 0 ? timelineFyFilter : timelineFyOptions.map((o) => o.value)
-            ).sort();
+            const matrixFys = [
+              ...(timelineFyFilter.length > 0 ? timelineFyFilter : timelineFyOptions.map((o) => o.value)),
+            ].sort();
 
             return (
               <div className="space-y-6">
@@ -628,16 +629,26 @@ export default function AuditPage({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800/70">
-                            {visibleBanks.map((bank) => (
+                            {visibleBanks.map((bank) => {
+                              const coveredSet = new Set(bank.covered_fys);
+                              const filesByFy = new Map<string, typeof bank.files>();
+                              for (const f of bank.files) {
+                                for (const fy of matrixFys) {
+                                  if (f.fy_label === fy || (coveredSet.has(fy) && f.fy_label?.includes(fy.replace("FY ", "")))) {
+                                    const bucket = filesByFy.get(fy);
+                                    if (bucket) bucket.push(f);
+                                    else filesByFy.set(fy, [f]);
+                                  }
+                                }
+                              }
+                              return (
                               <tr key={bank.bank_name} className="hover:bg-slate-900/50">
                                 <td className="py-2.5 pr-4 font-medium text-white whitespace-nowrap">
                                   {bank.bank_name}
                                 </td>
                                 {matrixFys.map((fy) => {
-                                  const fyFiles = bank.files.filter(
-                                    (f) => f.fy_label === fy || bank.covered_fys.includes(fy) && f.fy_label?.includes(fy.replace("FY ", ""))
-                                  );
-                                  const isCovered = bank.covered_fys.includes(fy) || fyFiles.length > 0;
+                                  const fyFiles = filesByFy.get(fy) ?? [];
+                                  const isCovered = coveredSet.has(fy) || fyFiles.length > 0;
                                   const totalRows = fyFiles.reduce((acc, f) => acc + f.rows_parsed, 0);
                                   return (
                                     <td key={fy} className="py-2.5 px-3 text-center whitespace-nowrap">
@@ -667,7 +678,8 @@ export default function AuditPage({
                                   )}
                                 </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>

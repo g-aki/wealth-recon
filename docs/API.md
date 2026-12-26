@@ -22,7 +22,7 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `POST` | `/api/users/{user_id}/upload/preview` | Stage uploaded files and return parsed rows & warnings for user review/editing before DB commit | Multipart form: `files[]`, `platform`, `symbol_overrides` (optional JSON) |
+| `POST` | `/api/users/{user_id}/upload/preview` | Stage uploaded files and return parsed rows (with masked EPF `uan`/`member_id`) & warnings for user review/editing before DB commit | Multipart form: `files[]`, `platform`, `symbol_overrides` (optional JSON) |
 | `POST` | `/api/users/{user_id}/upload/commit` | Commit user-reviewed (and optionally edited) staged statements into PostgreSQL | JSON: `{ "batch_id": string, "platform": string, "approved_files": [...] }` |
 | `DELETE` | `/api/users/{user_id}/upload/preview/{batch_id}` | Discard a staged upload batch without importing | Path: `user_id`, `batch_id` |
 | `POST` | `/api/users/{user_id}/upload` | Direct upload & parse without staging review (legacy/scripted) | Multipart form: `files[]`, `platform`, `symbol_overrides` (optional JSON) |
@@ -73,8 +73,8 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 
 | Method | Endpoint | Description | Parameters / Body |
 | --- | --- | --- | --- |
-| `GET` | `/api/epf/summary` | Consolidated EPF corpus, employer & FY breakdowns, deduplicated ledger entries, transfer reconciliation audit, missing FY coverage, and FY-wise EPF Interest Audit | Query: `user_id` |
-| `GET` | `/api/epf/eligibility` | Evaluate EPF/EPS withdrawal, pension, and Section 192A tax eligibility using default passbook-derived inputs | Query: `user_id`, `calculation_date` (optional `YYYY-MM-DD`) |
+| `GET` | `/api/epf/summary` | Consolidated EPF corpus, employer & FY breakdowns, deduplicated ledger entries (with masked `uan`/`member_id`), transfer reconciliation audit, missing FY coverage, and FY-wise EPF Interest Audit | Query: `user_id` |
+| `GET` | `/api/epf/eligibility` | Evaluate EPF/EPS withdrawal, pension, and Section 192A tax eligibility using default passbook-derived inputs (masked `member_id` in timeline) | Query: `user_id`, `calculation_date` (optional `YYYY-MM-DD`) |
 | `POST` | `/api/epf/eligibility` | Evaluate Form 31, Form 19, Form 10C (Table D), Form 10D, and Section 192A tax eligibility with custom calculation date & member declarations | JSON: `{ "user_id": int, "calculation_date"?: string, "declarations": object }` |
 
 
@@ -174,3 +174,26 @@ All portfolio, holding, transaction, and audit endpoints accept `user_id` (query
 | `POST` | `/api/forecasting/simulate` | Shared Retirement, FI/FIRE, Coast FIRE, and Nominal vs. Real wealth projection | Query: `user_id`; JSON scenario parameters |
 | `POST` | `/api/forecasting/stress-test` | Simultaneous equity, USD/INR FX, and debt shock stress test | Query: `user_id`; JSON shock parameters |
 | `GET` | `/api/analytics/health-score` | Explainable component-level Portfolio Health Score with missing-data guards | Query: `user_id` |
+
+
+---
+
+## 14. Salary & Payslips
+
+| Method | Endpoint | Description | Parameters / Body |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/users/{user_id}/salary/upload/preview` | Stage payslip PDFs and return parsed preview rows (with masked PAN/UAN/bank account/employee ID) | Path: `user_id`; Multipart form: `files[]` |
+| `POST` | `/api/users/{user_id}/salary/upload/commit` | Commit reviewed payslip records and components into PostgreSQL | Path: `user_id`; JSON commit payload |
+| `DELETE` | `/api/users/{user_id}/salary/upload/preview/{batch_id}` | Discard a staged salary upload batch | Path: `user_id`, `batch_id` |
+| `GET` | `/api/users/{user_id}/salary/records` | List saved salary records for a user | Path: `user_id` |
+| `GET` | `/api/users/{user_id}/salary/records/{record_id}` | Fetch detailed components and metadata for a salary record | Path: `user_id`, `record_id` |
+| `DELETE` | `/api/users/{user_id}/salary/records/{record_id}` | Delete a salary record | Path: `user_id`, `record_id` |
+| `POST` | `/api/users/{user_id}/salary/records/{record_id}/reprocess` | Reprocess a stored salary record with updated mappings | Path: `user_id`, `record_id` |
+| `GET` | `/api/users/{user_id}/salary/analytics` | FY/monthly salary earnings, deductions, tax, and take-home analytics | Path: `user_id`; Query filters |
+| `GET` | `/api/users/{user_id}/salary/reconciliation` | Reconcile payslip net pay against bank statement salary credits | Path: `user_id`; Query filters |
+| `GET` | `/api/users/{user_id}/salary/rsu-reconciliation` | Reconcile payslip RSU/ESPP perquisites against US stock lots | Path: `user_id`; Query filters |
+| `GET` | `/api/users/{user_id}/salary/insights` | Salary anomalies, YoY growth, and deduction insights | Path: `user_id`; Query filters |
+| `POST` | `/api/users/{user_id}/salary/mappings` | Save custom salary component category mappings | Path: `user_id`; JSON mapping payload |
+| `POST` | `/api/users/{user_id}/salary/anomalies/status` | Update salary anomaly review status | Path: `user_id`; JSON status payload |
+| `GET` | `/api/users/{user_id}/salary/export` | Export salary records as CSV or Excel (`.xlsx`) | Path: `user_id`; Query: `format` (`csv` / `xlsx`) |
+| `POST` | `/api/users/{user_id}/salary/backfill-epf` | Backfill employer PF contributions on salary records from EPF passbook data | Path: `user_id`; Query: `min_fy_start_year` |

@@ -86,20 +86,23 @@ def detect_statement_type(ws: openpyxl.worksheet.worksheet.Worksheet) -> str:
 
 def parse_groww_xlsx(file_path: Path) -> ParsedStatement:
     wb = openpyxl.load_workbook(file_path, data_only=True)
-    ws = wb[wb.sheetnames[0]]
-    stmt_type = detect_statement_type(ws)
+    try:
+        ws = wb[wb.sheetnames[0]]
+        stmt_type = detect_statement_type(ws)
 
-    if stmt_type == "groww_mf_holdings":
-        return _parse_mf_holdings(ws)
-    if stmt_type == "groww_mf_orders":
-        return _parse_mf_orders(ws)
-    if stmt_type == "groww_stocks_holdings":
-        return _parse_stocks_holdings(ws)
-    if stmt_type == "groww_stocks_orders":
-        return _parse_stocks_orders(ws)
-    if stmt_type == "groww_fund_ledger":
-        return _parse_fund_ledger(ws)
-    raise ValueError(f"Unsupported statement type: {stmt_type}")
+        if stmt_type == "groww_mf_holdings":
+            return _parse_mf_holdings(ws)
+        if stmt_type == "groww_mf_orders":
+            return _parse_mf_orders(ws)
+        if stmt_type == "groww_stocks_holdings":
+            return _parse_stocks_holdings(ws)
+        if stmt_type == "groww_stocks_orders":
+            return _parse_stocks_orders(ws)
+        if stmt_type == "groww_fund_ledger":
+            return _parse_fund_ledger(ws)
+        raise ValueError(f"Unsupported statement type: {stmt_type}")
+    finally:
+        wb.close()
 
 
 def _parse_mf_holdings(ws: openpyxl.worksheet.worksheet.Worksheet) -> ParsedStatement:

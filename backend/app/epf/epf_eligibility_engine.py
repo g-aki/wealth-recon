@@ -13,6 +13,7 @@ from app.epf.epf_service_calculator import calculate_service_history
 from app.epf.epf_tax_calculator import calculate_epf_tax
 from app.epf.epf_withdrawal_rules import compute_epf_balances
 from app.epf.eps_pension import calculate_eps_pension
+from app.privacy import mask_identifier
 from app.epf.eps_withdrawal import calculate_eps_withdrawal
 
 
@@ -89,7 +90,7 @@ def evaluate_epf_eligibility(
             "unemployment_months": service.unemployment_months,
             "timeline": [
                 {
-                    "member_id": r.member_id,
+                    "member_id": mask_identifier(r.member_id) or "",
                     "company_name": r.company_name,
                     "date_of_joining": r.date_of_joining.isoformat() if r.date_of_joining else None,
                     "date_of_exit": r.date_of_exit.isoformat() if r.date_of_exit else None,
@@ -97,7 +98,7 @@ def evaluate_epf_eligibility(
                     "eps_applicable": r.eps_applicable,
                     "eps_months": r.eps_months,
                     "transfer_status": r.transfer_status,
-                    "transferred_to_member_id": r.transferred_to_member_id,
+                    "transferred_to_member_id": mask_identifier(r.transferred_to_member_id),
                     "doj_source": r.doj_source,
                     "doe_source": r.doe_source,
                 }

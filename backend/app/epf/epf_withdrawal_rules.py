@@ -111,7 +111,6 @@ def compute_epf_balances(
 
     # Identify member IDs that have been transferred out downstream so we don't double-count
     # pre-transfer balances if a source passbook lacks its final TRANSFER_OUT row.
-    import re
     transferred_from_mids: set[str] = set()
     has_explicit_out: set[str] = set()
     for e in entries:
@@ -125,7 +124,7 @@ def compute_epf_balances(
                 pass
         tt = str(e.get("tx_type") or "")
         if tt == "TRANSFER_IN":
-            m_old = re.search(r"Old\s*Member\s*Id[-\s]*:\s*([A-Z0-9/\-]+)", str(e.get("particulars", "")), re.I)
+            m_old = _OLD_MEMBER_ID_RE.search(str(e.get("particulars", "")))
             if m_old:
                 transferred_from_mids.add(m_old.group(1).strip())
         elif tt == "TRANSFER_OUT":

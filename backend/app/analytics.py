@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import get_connection
+from app.privacy import mask_epf_entries_for_output, mask_identifier
 
 
 def _norm_folio(folio: str | None) -> str:
@@ -1181,7 +1182,7 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 else:
                     diff = round(0.0 - tr_in_total, 2)
                     status = "MISSING_SOURCE"
-                    note = f"Sending employer passbook ({from_mid}) not uploaded yet."
+                    note = f"Sending employer passbook ({mask_identifier(from_mid) or from_mid}) not uploaded yet."
 
             transfers_audit_list.append(
                 {
@@ -1258,6 +1259,34 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
         net_epf_balance = round(
             sum(c["closing_balance"] for c in companies_list if c["status"] != "TRANSFERRED"), 2
         )
+        interest_audit = _compute_epf_interest_audit(entries, date.today())
+
+        # Mask sensitive EPF identifiers (UAN & Member ID) at the API response boundary
+        masked_companies = [
+            {
+                **c,
+                "member_id": mask_identifier(c["member_id"]) or "",
+                "uan": mask_identifier(c["uan"]) or "",
+            }
+            for c in companies_list
+        ]
+        masked_transfers = [
+            {
+                **t,
+                "from_member_id": mask_identifier(t["from_member_id"]) or "",
+                "to_member_id": mask_identifier(t["to_member_id"]) or "",
+            }
+            for t in transfers_audit_list
+        ]
+        masked_missing_fys = [
+            {
+                **m,
+                "member_id": mask_identifier(m["member_id"]) or "",
+            }
+            for m in missing_fys
+        ]
+        masked_entries = mask_epf_entries_for_output(list(reversed(entries)))
+
         return {
             "has_epf": True,
             "summary": {
@@ -1273,20 +1302,20 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 "companies_count": len(companies_list),
                 "entries_count": len(entries),
             },
-            "by_company": companies_list,
+            "by_company": masked_companies,
             "by_fy": fy_list,
-            "entries": list(reversed(entries)),
+            "entries": masked_entries,
             "transfer_audit": {
-                "transfers": transfers_audit_list,
+                "transfers": masked_transfers,
                 "matched_count": matched_count,
                 "mismatch_count": mismatch_count,
                 "missing_source_count": missing_source_count,
                 "missing_dest_count": missing_dest_count,
                 "matched_amount": matched_amount,
                 "unpaired_amount": unpaired_amount,
-                "missing_fys": missing_fys,
+                "missing_fys": masked_missing_fys,
             },
-            "interest_audit": _compute_epf_interest_audit(entries, date.today()),
+            "interest_audit": interest_audit,
         }
     finally:
         conn.close()
@@ -1306,8 +1335,17 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
             (user_id,),
         ).fetchall()
 
+        def _paytm_trade_key(r: Dict[str, Any]) -> Tuple[str, str, str, Decimal, Decimal]:
+            return (
+                str(r["execution_date"])[:10],
+                r["isin"] or "",
+                str(r["transaction_type"] or "").upper(),
+                Decimal(str(r["quantity"] or 0)).normalize(),
+                Decimal(str(r["unit_price"] or 0)).normalize(),
+            )
+
         eq_keys = {
-            (str(r["execution_date"])[:10], r["isin"] or "", r["transaction_type"])
+            _paytm_trade_key(r)
             for r in rows
             if r["source_system"] == "Paytm_EQ"
         }
@@ -1319,7 +1357,7 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
         for r in rows:
             ss = r["source_system"]
             dt_str = str(r["execution_date"])[:10]
-            if ss == "Paytm_ATS" and (dt_str, r["isin"] or "", r["transaction_type"]) in eq_keys:
+            if ss == "Paytm_ATS" and _paytm_trade_key(r) in eq_keys:
                 continue
 
             broker = (

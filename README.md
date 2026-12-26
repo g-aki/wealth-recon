@@ -10,7 +10,8 @@
 - **Two-Step Upload & Review Flow:** Stages uploaded statements for **Parse & Review → Inline Edit → Approve or Discard** before writing to PostgreSQL, flags missing tickers (`UNKNOWN_SYMBOL`), and automatically replaces prior US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) on re-upload to prevent double-counting.
 - **Independent Holdings & Capital Gains Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records, and **FIFO** tradebooks—plus FY-wise **Year-Wise Purchases (Buy / Sell / Net)** and **Realized Capital Gains (STCG / LTCG)** across Indian brokers.
 - **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
-- **EPF Consolidation, Interest Audit & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, validates credited interest per FY against EPFO's monthly opening-balance formula (**Interest Audit**), and calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility.
+- **EPF Consolidation, Interest Audit & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, validates credited interest per FY against EPFO's monthly opening-balance formula (**Interest Audit**), calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility, and masks sensitive identifiers (`uan`, `member_id`) in API responses.
+- **Salary & Payslip Analytics:** Parses multi-employer payslips (with masked PAN, UAN, bank account, and employee IDs), reconciles net pay against bank credits and RSU/ESPP perquisites against US stock lots, and detects payroll anomalies.
 - **Foreign Stocks, Capital Gains, Dividends & SBI TT FX:** Tracks Schwab/Fidelity lots & ESPP, computes **Unrealized & FIFO Realized Capital Gains** (India **2-year** ST/LT rule in USD & INR), parses **Fidelity NetBenefits Dividend & NRA Withholding Tax PDFs**, and converts cost basis/dividends using historical **SBI TT Buy** card rates.
 - **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day** (India) ST/LT horizons, and flags missing statement timelines (including a **Bank × Financial Year** coverage matrix) across brokers, banks, and EPF.
 - **Multi-User, Themeable & Export Ready:** Isolated per-user vaults and PostgreSQL records, Light/Dark theme toggle with theme-aware charts (`ChartTooltip`), standardized tabular typography, expandable tables with pagination (`10/25/50/100/250`), checkbox multi-select filters, and CSV export on every table.
@@ -38,25 +39,29 @@
 wealth-recon/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI REST API endpoints
-│   │   ├── db.py                # PostgreSQL connection & schema init
+│   │   ├── main.py              # FastAPI REST API endpoints (lifespan startup)
+│   │   ├── db.py                # PostgreSQL ThreadedConnectionPool, batching & versioned migrations
+│   │   ├── privacy.py           # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
 │   │   ├── ingest.py            # Staged preview, SHA-256 idempotent ingestion & US lot snapshot replacement
 │   │   ├── compare.py           # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
 │   │   ├── analytics.py         # XIRR, Indian/US Capital Gains, 3-Way Bank audit, EPF Transfer & Interest audits
-│   │   ├── fx_rates.py          # Historical SBI TT Buy / TT Sell USD-INR lookup engine
+│   │   ├── fx_rates.py          # Binary-search historical SBI TT Buy / TT Sell USD-INR lookup engine
 │   │   ├── epf/                 # Rule-based EPF/EPS withdrawal, pension & tax eligibility engine
-│   │   └── parsers/             # Isolated BasePlatformParser implementations
+│   │   ├── salary/              # Payslip analytics, bank & RSU reconciliation, anomaly insights & exports
+│   │   └── parsers/             # Isolated BasePlatformParser implementations (incl. salary parsers)
 │   ├── data/                    # Public reference datasets (e.g. SBI TT USD/INR CSV)
+│   ├── migrations/              # Versioned SQL migrations (001_foundation.sql .. 007_performance_indexes.sql)
 │   ├── schema.sql               # PostgreSQL DDL
 │   ├── requirements.txt         # Python dependencies
 │   └── .env.example             # Environment template
 ├── frontend/
 │   ├── public/                  # Static assets (favicon.svg)
 │   ├── src/
-│   │   ├── App.tsx              # Navigation, user switcher, theme toggle, re-sync controls
-│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub (+ CDSL CAS), Foreign Stocks, EPF, Audit, Transactions
+│   │   ├── App.tsx              # Lazy-loaded route views, user switcher, theme toggle, re-sync controls
+│   │   ├── pages/               # Wealth Overview, Indian Brokers Hub, Foreign Stocks, EPF, Salary, Balance Sheet, Planning, Forecasting, Intelligence, Audit, Transactions
 │   │   └── components/          # Theme-aware ChartTooltip, Yearly Purchases, Capital Gains, Upload Review Modal
 │   └── package.json
+├── start.sh                     # Convenience dev script (starts backend :8000 and frontend :5173)
 └── docs/
     ├── ARCHITECTURE.md          # System, ER & audit flow diagrams
     └── API.md                   # Complete REST API reference

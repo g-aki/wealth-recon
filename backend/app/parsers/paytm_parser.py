@@ -68,54 +68,57 @@ def _parse_period_range(ws: openpyxl.worksheet.worksheet.Worksheet) -> tuple[Opt
 
 def parse_paytm_ledger_xlsx(file_path: Path) -> ParsedStatement:
     wb = openpyxl.load_workbook(file_path, data_only=True)
-    ws = wb[wb.sheetnames[0]]
-    period_start, period_end = _parse_period_range(ws)
+    try:
+        ws = wb[wb.sheetnames[0]]
+        period_start, period_end = _parse_period_range(ws)
 
-    header_row = None
-    col_idx: Dict[str, int] = {}
-    for r in range(1, min(ws.max_row + 1, 40)):
-        vals = [str(ws.cell(r, c).value or "").strip() for c in range(1, 10)]
-        if "Voucher Date" in vals and "Entry Type" in vals and "Debit Amount" in vals:
-            header_row = r
-            col_idx = {v: i + 1 for i, v in enumerate(vals) if v}
-            break
+        header_row = None
+        col_idx: Dict[str, int] = {}
+        for r in range(1, min(ws.max_row + 1, 40)):
+            vals = [str(ws.cell(r, c).value or "").strip() for c in range(1, 10)]
+            if "Voucher Date" in vals and "Entry Type" in vals and "Debit Amount" in vals:
+                header_row = r
+                col_idx = {v: i + 1 for i, v in enumerate(vals) if v}
+                break
 
-    if header_row is None:
-        raise ValueError(f"Unrecognized Paytm Money ledger format in {file_path.name}")
+        if header_row is None:
+            raise ValueError(f"Unrecognized Paytm Money ledger format in {file_path.name}")
 
-    ledger: List[Dict[str, Any]] = []
-    for r in range(header_row + 1, ws.max_row + 1):
-        vdate_raw = _clean_str(ws.cell(r, col_idx["Voucher Date"]).value)
-        if not vdate_raw or not re.match(r"^\d{4}-\d{2}-\d{2}$", vdate_raw):
-            continue
-        entry_type = _clean_str(ws.cell(r, col_idx["Entry Type"]).value)
-        desc = _clean_str(ws.cell(r, col_idx["Description"]).value)
-        debit = _to_decimal(ws.cell(r, col_idx["Debit Amount"]).value)
-        credit = _to_decimal(ws.cell(r, col_idx["Credit Amount"]).value)
-        balance = _to_decimal(ws.cell(r, col_idx["Balance"]).value)
+        ledger: List[Dict[str, Any]] = []
+        for r in range(header_row + 1, ws.max_row + 1):
+            vdate_raw = _clean_str(ws.cell(r, col_idx["Voucher Date"]).value)
+            if not vdate_raw or not re.match(r"^\d{4}-\d{2}-\d{2}$", vdate_raw):
+                continue
+            entry_type = _clean_str(ws.cell(r, col_idx["Entry Type"]).value)
+            desc = _clean_str(ws.cell(r, col_idx["Description"]).value)
+            debit = _to_decimal(ws.cell(r, col_idx["Debit Amount"]).value)
+            credit = _to_decimal(ws.cell(r, col_idx["Credit Amount"]).value)
+            balance = _to_decimal(ws.cell(r, col_idx["Balance"]).value)
 
-        ledger.append(
-            {
-                "source_platform": "Paytm Money",
-                "transaction_date": vdate_raw,
-                "settlement_date": None,
-                "segment_type": _classify_ledger_segment(entry_type, desc),
-                "transaction_type": entry_type,
-                "narration": desc,
-                "bill_no": None,
-                "voucher_no": desc,
-                "debit": str(debit.quantize(Decimal("0.01"))),
-                "credit": str(credit.quantize(Decimal("0.01"))),
-                "balance": str(balance.quantize(Decimal("0.01"))),
-            }
+            ledger.append(
+                {
+                    "source_platform": "Paytm Money",
+                    "transaction_date": vdate_raw,
+                    "settlement_date": None,
+                    "segment_type": _classify_ledger_segment(entry_type, desc),
+                    "transaction_type": entry_type,
+                    "narration": desc,
+                    "bill_no": None,
+                    "voucher_no": desc,
+                    "debit": str(debit.quantize(Decimal("0.01"))),
+                    "credit": str(credit.quantize(Decimal("0.01"))),
+                    "balance": str(balance.quantize(Decimal("0.01"))),
+                }
+            )
+
+        return ParsedStatement(
+            statement_type="paytm_fund_ledger",
+            fund_ledger=ledger,
+            period_start=period_start,
+            period_end=period_end,
         )
-
-    return ParsedStatement(
-        statement_type="paytm_fund_ledger",
-        fund_ledger=ledger,
-        period_start=period_start,
-        period_end=period_end,
-    )
+    finally:
+        wb.close()
 
 
 def parse_paytm_tradebook_xlsx(file_path: Path) -> ParsedStatement:

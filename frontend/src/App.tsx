@@ -1,22 +1,23 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import { usePortfolioData } from "./hooks/usePortfolioData";
 import { useTheme } from "./hooks/useTheme";
-import AuditPage from "./pages/AuditPage";
-import BalanceSheetPage from "./pages/BalanceSheetPage";
-import EpfPage from "./pages/EpfPage";
-import ForecastingPage from "./pages/ForecastingPage";
-import IndianBrokersHub from "./pages/IndianBrokersHub";
-import IntelligencePage from "./pages/IntelligencePage";
-import OverviewPage from "./pages/OverviewPage";
-import PlanningPage from "./pages/PlanningPage";
-import SalaryPage from "./pages/SalaryPage";
-import TransactionsPage from "./pages/TransactionsPage";
-import UsStocksPage from "./pages/UsStocksPage";
-import WealthHistoryPage from "./pages/WealthHistoryPage";
 import { BrokerTabId, PageId } from "./types";
+
+const AuditPage = lazy(() => import("./pages/AuditPage"));
+const BalanceSheetPage = lazy(() => import("./pages/BalanceSheetPage"));
+const EpfPage = lazy(() => import("./pages/EpfPage"));
+const ForecastingPage = lazy(() => import("./pages/ForecastingPage"));
+const IndianBrokersHub = lazy(() => import("./pages/IndianBrokersHub"));
+const IntelligencePage = lazy(() => import("./pages/IntelligencePage"));
+const OverviewPage = lazy(() => import("./pages/OverviewPage"));
+const PlanningPage = lazy(() => import("./pages/PlanningPage"));
+const SalaryPage = lazy(() => import("./pages/SalaryPage"));
+const TransactionsPage = lazy(() => import("./pages/TransactionsPage"));
+const UsStocksPage = lazy(() => import("./pages/UsStocksPage"));
+const WealthHistoryPage = lazy(() => import("./pages/WealthHistoryPage"));
 
 export default function App() {
   const { theme, setTheme } = useTheme();
@@ -78,9 +79,13 @@ export default function App() {
         setSyncMessage(
           `Re-synced ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
         );
+      } else {
+        setSyncMessage(`Sync failed (HTTP ${res.status}). Please check backend logs.`);
       }
       await fetchUsers();
       await fetchAll(activeUserId);
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? `Sync failed: ${err.message}` : "Sync failed due to network error.");
     } finally {
       setSyncing(false);
     }
@@ -233,6 +238,13 @@ export default function App() {
           </div>
         )}
 
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-sm text-slate-400">
+              Loading view…
+            </div>
+          }
+        >
         {activePage === "all" && (
           <OverviewPage
             kpis={kpis}
@@ -310,6 +322,7 @@ export default function App() {
             linkedMFSummary={linkedMFSummary}
           />
         )}
+        </Suspense>
       </main>
 
       <UserPortfolioModal

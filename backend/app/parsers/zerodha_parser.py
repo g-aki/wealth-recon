@@ -47,18 +47,21 @@ class ZerodhaParser(BasePlatformParser):
 
     def parse(self, file_path: Path) -> ParsedStatement:
         wb = openpyxl.load_workbook(file_path, data_only=True)
-        if "Equity" in wb.sheetnames and "Combined" in wb.sheetnames:
-            return self._parse_holdings(wb)
-        if "Equity" in wb.sheetnames:
-            ws = wb["Equity"]
-            preview = " ".join(
-                str(ws.cell(r, c).value or "")
-                for r in range(1, min(ws.max_row + 1, 20))
-                for c in range(1, min(ws.max_column + 1, 15))
-            ).lower()
-            if "tradebook" in preview or "trade id" in preview:
-                return self._parse_tradebook(ws)
-        raise ValueError(f"Unrecognized Zerodha Excel format in {file_path.name}")
+        try:
+            if "Equity" in wb.sheetnames and "Combined" in wb.sheetnames:
+                return self._parse_holdings(wb)
+            if "Equity" in wb.sheetnames:
+                ws = wb["Equity"]
+                preview = " ".join(
+                    str(ws.cell(r, c).value or "")
+                    for r in range(1, min(ws.max_row + 1, 20))
+                    for c in range(1, min(ws.max_column + 1, 15))
+                ).lower()
+                if "tradebook" in preview or "trade id" in preview:
+                    return self._parse_tradebook(ws)
+            raise ValueError(f"Unrecognized Zerodha Excel format in {file_path.name}")
+        finally:
+            wb.close()
 
     def _parse_holdings(self, wb: openpyxl.Workbook) -> ParsedStatement:
         holdings: List[Dict[str, Any]] = []

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import DB_PATH, get_connection, init_db
+from app.privacy import mask_epf_entries_for_output, mask_identifier
 import app.parsers  # noqa: F401 - registers all platform parsers
 from app.parsers.base import ParsedStatement, resolve_parser
 
@@ -509,8 +510,8 @@ def persist_parsed_statement(
             ),
         )
 
-    for epf in parsed.epf_entries:
-        conn.execute(
+    if parsed.epf_entries:
+        conn.executemany(
             """
             INSERT INTO epf_passbook_entries (
                 user_id, source_file_id, uan, member_id, company_name, financial_year,
@@ -519,26 +520,29 @@ def persist_parsed_statement(
                 ee_balance, er_balance, pension_balance
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                user_id,
-                source_file_id,
-                epf["uan"],
-                epf["member_id"],
-                epf["company_name"],
-                epf["financial_year"],
-                epf.get("wage_month"),
-                epf.get("transaction_date"),
-                epf.get("particulars"),
-                epf["tx_type"],
-                epf["ee_deposit"],
-                epf["er_deposit"],
-                epf["eps_contribution"],
-                epf["ee_withdrawal"],
-                epf["er_withdrawal"],
-                epf["ee_balance"],
-                epf["er_balance"],
-                epf["pension_balance"],
-            ),
+            [
+                (
+                    user_id,
+                    source_file_id,
+                    mask_identifier(epf.get("uan")),
+                    epf["member_id"],
+                    epf["company_name"],
+                    epf["financial_year"],
+                    epf.get("wage_month"),
+                    epf.get("transaction_date"),
+                    epf.get("particulars"),
+                    epf["tx_type"],
+                    epf["ee_deposit"],
+                    epf["er_deposit"],
+                    epf["eps_contribution"],
+                    epf["ee_withdrawal"],
+                    epf["er_withdrawal"],
+                    epf["ee_balance"],
+                    epf["er_balance"],
+                    epf["pension_balance"],
+                )
+                for epf in parsed.epf_entries
+            ],
         )
 
     conn.commit()
@@ -617,7 +621,7 @@ def preview_staged_file(
             "fund_ledger": parsed.fund_ledger,
             "us_lots": parsed.us_lots,
             "bank_transactions": parsed.bank_transactions,
-            "epf_entries": parsed.epf_entries,
+            "epf_entries": mask_epf_entries_for_output(parsed.epf_entries),
         }
     finally:
         conn.close()
@@ -744,13 +748,23 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1) -> None:
         "SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' ORDER BY execution_date ASC, id ASC",
         (user_id,),
     ).fetchall()
-    eq_keys = {(t["execution_date"], t["isin"], t["transaction_type"]) for t in eq_trades}
+
+    def _paytm_trade_key(t: Dict[str, Any]) -> Tuple[str, Optional[str], str, Decimal, Decimal]:
+        return (
+            str(t["execution_date"])[:10],
+            t["isin"],
+            str(t["transaction_type"] or "").upper(),
+            Decimal(str(t["quantity"] or 0)).normalize(),
+            Decimal(str(t["unit_price"] or 0)).normalize(),
+        )
+
+    eq_keys = {_paytm_trade_key(t) for t in eq_trades}
 
     ats_trades = conn.execute(
         "SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' ORDER BY execution_date ASC, id ASC",
         (user_id,),
     ).fetchall()
-    gap_ats_trades = [t for t in ats_trades if (t["execution_date"], t["isin"], t["transaction_type"]) not in eq_keys]
+    gap_ats_trades = [t for t in ats_trades if _paytm_trade_key(t) not in eq_keys]
 
     trades = sorted(list(eq_trades) + gap_ats_trades, key=lambda t: t["execution_date"])
 
@@ -774,6 +788,7 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1) -> None:
                     lots[0][0] -= rem
                     rem = Decimal("0")
 
+    holding_updates = []
     for h in holdings:
         isin = h["isin"]
         demat_qty = Decimal(h["quantity"])
@@ -782,14 +797,16 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1) -> None:
         derived_cost = sum((l[0] * l[1] for l in lots), Decimal("0")).quantize(Decimal("0.01"))
         avg_buy = (derived_cost / demat_qty).quantize(Decimal("0.0001")) if derived_cost > 0 and demat_qty > 0 else None
         pnl = (cur_val - derived_cost).quantize(Decimal("0.01")) if derived_cost > 0 else Decimal("0.00")
+        holding_updates.append((str(derived_cost), str(avg_buy) if avg_buy is not None else None, str(pnl), h["id"]))
 
-        conn.execute(
+    if holding_updates:
+        conn.executemany(
             """
             UPDATE consolidated_holdings
             SET invested_value = ?, avg_buy_price = ?, unrealized_pnl = ?
             WHERE id = ?
             """,
-            (str(derived_cost), str(avg_buy) if avg_buy is not None else None, str(pnl), h["id"]),
+            holding_updates,
         )
     conn.commit()
 

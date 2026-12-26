@@ -171,8 +171,9 @@ erDiagram
 2. **Parser Resolution (`resolve_parser`):**
    - **Folder Match:** Matches `file_path.parent.name` against each parser's `folder_names` + `supported_extensions`.
    - **Auto-Detect Fallback:** For files uploaded under `Auto/`, inspects filename signatures and falls back to probing parsers supporting the file extension.
-3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows and warnings (e.g., missing ticker symbols or superseded lot counts) via `/upload/preview`, and persist edited rows only on `/upload/commit` (or delete staging on discard).
+3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows (with sensitive EPF identifiers masked via `app/privacy.py`) and warnings (e.g., missing ticker symbols or superseded lot counts) via `/upload/preview`, and persist edited rows only on `/upload/commit` (or delete staging on discard).
 4. **Idempotent Re-Sync & Snapshot Replacement:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped, while updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) automatically supersede prior lots for matching `(source_system, broker_platform, symbol, share_source)` keys without double-counting.
+5. **Database Pooling & Indexing:** `db.py` manages a thread-safe `ThreadedConnectionPool` (with `execute_batch` bulk writes) and applies versioned SQL migrations (`001_foundation.sql` through `007_performance_indexes.sql`), while `fx_rates.py` resolves historical SBI TT rates in $O(\log N)$ via `bisect_right`.
 
 ---
 
@@ -196,7 +197,7 @@ flowchart LR
 
 ## 5. Frontend Architecture (`frontend/src/`)
 
-- **Top-Level Navigation (`components/PageNav.tsx`, `App.tsx`):** 6 domain tabs (`Wealth Overview`, `Indian Brokers`, `Foreign Stocks`, `EPF & Retirement`, `Audit & Recon`, `Transactions`) plus a persistent user-profile switcher, two-step review upload modal (`UserPortfolioModal.tsx`), scoped re-sync menu, and Light/Dark theme toggle (`localStorage: wealth_recon_theme` + `html[data-theme="light"]` in `index.css`).
+- **Top-Level Navigation & Code Splitting (`components/PageNav.tsx`, `App.tsx`, `hooks/usePortfolioData.ts`):** Lazy-loaded (`React.lazy` + `Suspense`) domain views (`Overview`, `Indian Brokers`, `Foreign Stocks`, `EPF`, `Salary`, `Balance Sheet`, `Wealth History`, `Intelligence`, `Planning`, `Forecasting`, `Audit`, `Transactions`) with `AbortController`-cancelled portfolio fetches, a persistent user-profile switcher, two-step review upload modal (`UserPortfolioModal.tsx`), scoped re-sync menu, and Light/Dark theme toggle (`localStorage: wealth_recon_theme` + `html[data-theme="light"]` in `index.css`).
 - **Scalable Broker Hub (`pages/IndianBrokersHub.tsx`):** Driven by a declarative `BROKER_REGISTRY` (`All Brokers`, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`, `CDSL CAS`) with dedicated sub-tabs (`Holdings & Overview`, `Yearly Purchases`, `Capital Gains (FIFO)`).
 - **Tabbed Domain Views (`UsStocksPage.tsx`, `EpfPage.tsx`):**
   - `UsStocksPage.tsx`: `Overview & Allocation`, `Yearly Purchases`, `Holdings & Tax Lots`, `Capital Gains` (Unrealized + FIFO Realized in USD/INR), `Dividends & Tax`.
