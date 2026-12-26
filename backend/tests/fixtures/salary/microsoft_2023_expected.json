@@ -1,0 +1,22 @@
+{
+  "format_id": "microsoft_2023",
+  "employer_name": "Microsoft India",
+  "pay_period": "2023-03",
+  "pan_masked": "XXXXXX234F",
+  "earnings": {
+    "basic_salary": "90000.00",
+    "hra": "36000.00",
+    "special_allowance": "34000.00",
+    "employer_perquisites": "168.00"
+  },
+  "deductions": {
+    "employee_epf": "10800.00",
+    "vpf": "5000.00",
+    "income_tax": "30000.00",
+    "espp_deduction": "15000.00",
+    "professional_tax": "200.00"
+  },
+  "total_earnings": "160168.00",
+  "total_deductions": "61000.00",
+  "net_salary": "99168.00"
+}

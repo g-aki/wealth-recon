@@ -1,0 +1,20 @@
+{
+  "format_id": "microsoft_2020",
+  "employer_name": "Microsoft India",
+  "pay_period": "2020-09",
+  "pan_masked": "XXXXXX234F",
+  "earnings": {
+    "basic_salary": "80000.00",
+    "hra": "32000.00",
+    "special_allowance": "28000.00",
+    "joining_bonus": "50000.00"
+  },
+  "deductions": {
+    "employee_epf": "9600.00",
+    "income_tax": "35000.00",
+    "professional_tax": "200.00"
+  },
+  "total_earnings": "190000.00",
+  "total_deductions": "44800.00",
+  "net_salary": "145200.00"
+}

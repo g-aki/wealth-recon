@@ -58,6 +58,13 @@ def test_migration_file_exists_and_apply_migrations_is_idempotent():
     mig_file = MIGRATIONS_DIR / "001_foundation.sql"
     assert mig_file.exists()
 
+    sal_mig = MIGRATIONS_DIR / "006_salary.sql"
+    assert sal_mig.exists()
+    sal_sql = sal_mig.read_text(encoding="utf-8")
+    for tbl in ("salary_employers", "salary_records", "salary_components", "salary_component_mappings"):
+        assert f"CREATE TABLE IF NOT EXISTS {tbl}" in sal_sql
+    assert sal_sql.count("BIGSERIAL PRIMARY KEY") >= 4
+
     conn = _FakeMigrationConn()
     first = apply_migrations(conn)  # type: ignore[arg-type]
     assert "001_foundation.sql" in first

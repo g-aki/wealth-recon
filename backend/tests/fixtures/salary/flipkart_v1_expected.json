@@ -1,0 +1,25 @@
+{
+  "format_id": "flipkart_v1",
+  "employer_name": "Flipkart",
+  "pay_period": "2020-01",
+  "pan_masked": "XXXXXX234F",
+  "earnings": {
+    "basic_salary": "75000.00",
+    "hra": "30000.00",
+    "leave_travel_allowance": "5000.00",
+    "special_allowance": "20000.00"
+  },
+  "deductions": {
+    "professional_tax": "200.00",
+    "employee_epf": "9000.00",
+    "income_tax": "15000.00",
+    "loan_recovery": "1000.00"
+  },
+  "employer_contributions": {
+    "employer_eps": "1250.00",
+    "employer_epf": "7750.00"
+  },
+  "total_earnings": "130000.00",
+  "total_deductions": "25200.00",
+  "net_salary": "104800.00"
+}

@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowLeftRight,
+  Banknote,
   Building2,
   DollarSign,
   Flame,
@@ -25,6 +26,7 @@ const NAV_ITEMS: { id: PageId; label: string; icon: typeof LayoutDashboard }[] =
   { id: "brokers", label: "Indian Brokers", icon: Building2 },
   { id: "us_stocks", label: "Foreign Stocks", icon: DollarSign },
   { id: "epf", label: "EPF & Retirement", icon: Landmark },
+  { id: "salary", label: "Salary Analysis", icon: Banknote },
   { id: "balance_sheet", label: "Balance Sheet", icon: Wallet },
   { id: "wealth_history", label: "Net Worth History", icon: TrendingUp },
   { id: "intelligence", label: "Portfolio Intel", icon: Scale },

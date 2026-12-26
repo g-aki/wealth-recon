@@ -12,6 +12,7 @@ import IndianBrokersHub from "./pages/IndianBrokersHub";
 import IntelligencePage from "./pages/IntelligencePage";
 import OverviewPage from "./pages/OverviewPage";
 import PlanningPage from "./pages/PlanningPage";
+import SalaryPage from "./pages/SalaryPage";
 import TransactionsPage from "./pages/TransactionsPage";
 import UsStocksPage from "./pages/UsStocksPage";
 import WealthHistoryPage from "./pages/WealthHistoryPage";
@@ -272,6 +273,8 @@ export default function App() {
         {activePage === "epf" && (
           <EpfPage data={epfSummary} userId={activeUserId} onOpenUpload={() => setUserModalOpen(true)} />
         )}
+
+        {activePage === "salary" && <SalaryPage userId={activeUserId} />}
 
         {activePage === "balance_sheet" && <BalanceSheetPage userId={activeUserId} />}
 
