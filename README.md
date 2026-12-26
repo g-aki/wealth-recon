@@ -30,6 +30,7 @@
 | **Foreign Brokers (USD / INR)** | Charles Schwab (Equity & ESPP Lots), Fidelity (RSU Lots & Dividend/NRA Tax PDFs) | `.csv`, `.pdf` |
 | **Indian Banks** | HDFC Bank, IDFC FIRST Bank, State Bank of India (SBI) | `.csv`, `.tsv`, `.txt`, `.xls`, `.xlsx` |
 | **Retirement (EPF / EPS)** | EPFO Member Passbooks (Annual & Consolidated Multi-Year) | `.pdf`, `.xlsx`, `.xls`, `.csv` |
+| **Salary & Payslips** | Multi-employer payslips (with masked PAN, UAN, Bank A/C & Emp ID) | `.pdf` |
 
 ---
 
@@ -39,34 +40,53 @@
 wealth-recon/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI app initialization, CORS & lifespan startup
-│   │   ├── routers/             # Modular FastAPI APIRouter modules (users_ingest, portfolio, audit_analytics, us_epf, wealth_planning, salary)
-│   │   ├── db.py                # PostgreSQL ThreadedConnectionPool, batching & schema init
-│   │   ├── privacy.py           # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
-│   │   ├── ingest.py            # Staged preview, SHA-256 idempotent ingestion & US lot snapshot replacement
-│   │   ├── compare.py           # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
-│   │   ├── analytics.py         # XIRR, Indian/US Capital Gains, 3-Way Bank audit, EPF Transfer & Interest audits
-│   │   ├── fx_rates.py          # Binary-search historical SBI TT Buy / TT Sell USD-INR lookup engine
-│   │   ├── epf/                 # Rule-based EPF/EPS withdrawal, pension & tax eligibility engine
-│   │   ├── salary/              # Payslip analytics, bank & RSU reconciliation, anomaly insights & exports
-│   │   └── parsers/             # Isolated BasePlatformParser implementations (incl. salary parsers)
-│   ├── data/                    # Public reference datasets (e.g. SBI TT USD/INR CSV)
-│   ├── schema.sql               # Consolidated PostgreSQL DDL (all 25 tables & indexes)
-│   ├── requirements.txt         # Python dependencies
-│   └── .env.example             # Environment template
+│   │   ├── main.py                  # FastAPI app initialization, CORS & lifespan startup
+│   │   ├── routers/                 # Modular APIRouter modules (users_ingest, portfolio, audit_analytics, us_epf, wealth_planning, salary)
+│   │   ├── db.py                    # PostgreSQL ThreadedConnectionPool, batching & schema init
+│   │   ├── foundation.py            # Canonical instruments & multi-user consolidated rollup
+│   │   ├── privacy.py               # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
+│   │   ├── ingest.py                # Staged preview, SHA-256 idempotent ingestion & US lot replacement
+│   │   ├── compare.py               # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
+│   │   ├── analytics.py             # XIRR, Indian/US Capital Gains, 3-Way Bank audit, EPF Transfer & Interest audits
+│   │   ├── income_analytics.py      # Dividend & stock compensation analytics
+│   │   ├── balance_sheet.py         # Personal balance sheet & net worth tracking
+│   │   ├── wealth_history.py        # Historical wealth snapshots & attribution
+│   │   ├── intelligence.py          # Rebalancing, tax simulation, overlap & disclosures
+│   │   ├── planning.py              # Financial planning & goal tracking
+│   │   ├── forecasting.py           # Monte Carlo / deterministic wealth forecasting
+│   │   ├── corporate_actions.py     # Corporate actions tracking & reconciliation
+│   │   ├── data_quality.py          # Automated data-quality scanner & issue management
+│   │   ├── fx_rates.py              # Binary-search historical SBI TT Buy / TT Sell USD-INR lookup
+│   │   ├── epf/                     # Rule-based EPF/EPS withdrawal, pension & tax eligibility engine
+│   │   ├── salary/                  # Payslip analytics, bank & RSU reconciliation, anomaly insights & exports
+│   │   └── parsers/                 # Isolated BasePlatformParser implementations (brokers, banks, EPF, salary/)
+│   ├── tests/                       # Unit, API & synthetic golden-fixture tests (fixtures/salary/)
+│   ├── schema.sql                   # Consolidated PostgreSQL DDL (tables & indexes)
+│   ├── requirements.txt             # Python runtime dependencies
+│   ├── requirements-dev.txt         # Python test/dev dependencies
+│   └── .env.example                 # Environment template
 ├── frontend/
-│   ├── public/                  # Static assets (favicon.svg)
+│   ├── public/                      # Static assets (favicon.svg)
 │   ├── src/
-│   │   ├── App.tsx              # Lazy-loaded route views, user switcher, theme toggle, re-sync controls
-│   │   ├── api/                 # Shared typed REST API client & ApiError handling
-│   │   ├── pages/               # Domain pages & decomposed sub-views (salary/, us_stocks/, audit/, etc.)
-│   │   └── components/          # Theme-aware ChartTooltip, Yearly Purchases, Capital Gains, Upload Review Modal
-│   └── package.json
-├── start.sh                     # Convenience dev script (starts backend :8000 and frontend :5173)
-└── docs/
-    ├── ARCHITECTURE.md          # System, ER & audit flow diagrams
-    └── API.md                   # Complete REST API reference
+│   │   ├── App.tsx                  # Lazy-loaded route views, user switcher, theme toggle & re-sync controls
+│   │   ├── api/                     # Shared typed REST API client & ApiError handling
+│   │   ├── hooks/                   # Custom React hooks (usePortfolioData, useTheme)
+│   │   ├── pages/                   # Domain pages & decomposed sub-views (audit/, salary/, us_stocks/)
+│   │   ├── components/              # Theme-aware charts, Capital Gains, Yearly Purchases & Upload Review Modal
+│   │   ├── utils/                   # CSV export & formatting helpers
+│   │   └── types.ts                 # Shared TypeScript interfaces
+│   ├── package.json
+│   └── vitest.config.ts
+├── docs/
+│   ├── ARCHITECTURE.md              # System, ER & audit flow diagrams
+│   ├── DATABASE.md                  # PostgreSQL schema & table reference
+│   └── API.md                       # Complete REST API reference
+├── start.sh                         # Convenience dev script (starts backend :8000 and frontend :5173)
+├── GEMINI.md                        # Local privacy & PII protection rules
+└── LICENSE                          # MIT License
 ```
+
+> **Security Note:** Wealth Recon is designed strictly as a **local-first, single-machine** application without user authentication. Keep the backend and frontend bound to `127.0.0.1` and do not expose them to untrusted networks.
 
 ---
 
