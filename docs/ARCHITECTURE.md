@@ -8,33 +8,29 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 
 ```mermaid
 flowchart TD
-    UI["React + Vite + Tailwind UI (frontend/)\nLight/Dark Theme | Wealth Overview | Indian Brokers Hub | Foreign Stocks | EPF | Audit & Recon | Transactions"] -->|REST JSON /api/*| API["FastAPI Server (backend/app/main.py)"]
+    UI["React + Vite + Tailwind UI (frontend/)\nLazy-Loaded Domain Pages | Typed API Client (api/client.ts)"] -->|REST JSON /api/*| API["FastAPI App (backend/app/main.py)\nlifespan startup + 6 APIRouter Modules (routers/)"]
 
     subgraph Ingestion["Pluggable Two-Step Ingestion Pipeline"]
-        API -->|"/upload/preview, /upload/commit & /ingest/sync"| ING["ingest.py (preview_staged_file & persist_parsed_statement)"]
-        ING --> REG["Parser Registry (parsers/base.py)"]
-        REG --> P1["GrowwParser (groww_xlsx.py)"]
-        REG --> P2["PaytmParser (paytm_parser.py)"]
-        REG --> P3["ZerodhaParser (zerodha_parser.py)"]
-        REG --> P4["CamsParser (cams_parser.py)"]
-        REG --> P5["CdslCasParser (cdsl_cas_parser.py)"]
-        REG --> P6["UsStocksParser (us_stocks_parser.py)"]
-        REG --> P7["BankStatementParser (bank_parser.py)"]
-        REG --> P8["EpfPassbookParser (epf_parser.py)"]
+        API -->|"/upload/preview, /upload/commit & /ingest/sync"| ING["ingest.py + privacy.py (PII Masking)"]
+        ING --> REG["Parser Registry (parsers/base.py & parsers/salary/)"]
+        REG --> P1["Indian Brokers: Groww, Paytm, Zerodha"]
+        REG --> P2["Depositories & RTAs: CDSL CAS, CAMS"]
+        REG --> P3["Foreign Stocks: Schwab, Fidelity"]
+        REG --> P4["Banks, EPF & Salary: HDFC/IDFC/SBI, EPFO, Payslips"]
     end
 
-    subgraph Storage["PostgreSQL (wealth_recon_db)"]
-        DB[("users, source_files, consolidated_holdings,\nconsolidated_transactions, broker_fund_ledger,\nus_stock_lots, bank_transactions, epf_passbook_entries")]
+    subgraph Storage["PostgreSQL (wealth_recon_db) — ThreadedConnectionPool"]
+        DB[("25 Tables & Indexes in backend/schema.sql\n(See docs/DATABASE.md)")]
     end
 
-    subgraph Engines["Audit & Analytics Engines"]
+    subgraph Engines["Audit, Analytics & Planning Engines"]
         E1["Cross-Source Reconciliation (compare.py)\nGroww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow, Capital Gains & Return Engines (analytics.py, fx_rates.py)\n3-Way Bank Audit | Indian & US FIFO Capital Gains | XIRR | EPF Transfer & Interest Audits | SBI TT FX"]
-        E3["Horizon & Foreign Portfolio\n365-Day & 2-Yr ST/LT Split | Calendar & Indian FY Breakdown | Fidelity Dividends"]
-        E4["EPF Eligibility Engine (app/epf/)\nRegulatory Registry | Service Timeline | Form 31/19/10C/10D | Sec 192A Tax"]
+        E2["Cashflow, Capital Gains & FX (analytics.py, fx_rates.py)\n3-Way Bank Audit | Indian & US FIFO | XIRR | bisect_right SBI TT"]
+        E3["EPF & Salary (epf/, salary/)\nForm 31/19/10C/10D | Sec 192A | Bank & RSU Recon | Anomalies"]
+        E4["Net Worth, Intelligence & Planning\nbalance_sheet.py | wealth_history.py | intelligence.py | planning.py | forecasting.py"]
     end
 
-    ING -->|SHA-256 Idempotent Insert| DB
+    ING -->|SHA-256 Idempotent Batch Insert| DB
     DB --> E1
     DB --> E2
     DB --> E3
@@ -49,7 +45,7 @@ flowchart TD
 
 ## 2. Database Schema (`backend/schema.sql`)
 
-All tables are scoped by `user_id` for strict multi-profile isolation and linked to `source_files` for `SHA-256` deduplication and clean re-syncing.
+All tables are scoped by `user_id` for strict multi-profile isolation and linked to `source_files` for `SHA-256` deduplication and clean re-syncing. For the complete 23-table schema, constraints, and index reference, see [DATABASE.md](DATABASE.md).
 
 ```mermaid
 erDiagram
@@ -173,7 +169,7 @@ erDiagram
    - **Auto-Detect Fallback:** For files uploaded under `Auto/`, inspects filename signatures and falls back to probing parsers supporting the file extension.
 3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows (with sensitive EPF identifiers masked via `app/privacy.py`) and warnings (e.g., missing ticker symbols or superseded lot counts) via `/upload/preview`, and persist edited rows only on `/upload/commit` (or delete staging on discard).
 4. **Idempotent Re-Sync & Snapshot Replacement:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped, while updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) automatically supersede prior lots for matching `(source_system, broker_platform, symbol, share_source)` keys without double-counting.
-5. **Database Pooling & Indexing:** `db.py` manages a thread-safe `ThreadedConnectionPool` (with `execute_batch` bulk writes) and applies versioned SQL migrations (`001_foundation.sql` through `007_performance_indexes.sql`), while `fx_rates.py` resolves historical SBI TT rates in $O(\log N)$ via `bisect_right`.
+5. **Database Pooling & Indexing:** `db.py` manages a thread-safe `ThreadedConnectionPool` (with `execute_batch` bulk writes) and applies `backend/schema.sql` idempotently (with `apply_migrations()` ready for future post-launch migrations), while `fx_rates.py` resolves historical SBI TT rates in $O(\log N)$ via `bisect_right`.
 
 ---
 

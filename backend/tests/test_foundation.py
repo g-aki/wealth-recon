@@ -7,7 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.db import MIGRATIONS_DIR, apply_migrations  # noqa: E402
+from app import db as db_mod
+from app.db import SCHEMA_PATH, apply_migrations  # noqa: E402
 from app.foundation import _make_canonical_key, resolve_user_ids  # noqa: E402
 
 
@@ -54,20 +55,38 @@ class _FakeMigrationConn:
         return _FakeMigrationCursor([])
 
 
-def test_migration_file_exists_and_apply_migrations_is_idempotent():
-    mig_file = MIGRATIONS_DIR / "001_foundation.sql"
-    assert mig_file.exists()
+def test_schema_contains_all_tables_and_apply_migrations_is_idempotent(tmp_path, monkeypatch):
+    assert SCHEMA_PATH.exists()
+    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    for tbl in (
+        "users",
+        "source_files",
+        "consolidated_holdings",
+        "consolidated_transactions",
+        "us_stock_lots",
+        "fx_rates",
+        "bank_transactions",
+        "epf_passbook_entries",
+        "instrument_master",
+        "corporate_actions",
+        "balance_sheet_items",
+        "financial_goals",
+        "salary_employers",
+        "salary_records",
+        "salary_components",
+        "salary_component_mappings",
+    ):
+        assert f"CREATE TABLE IF NOT EXISTS {tbl}" in schema_sql
 
-    sal_mig = MIGRATIONS_DIR / "006_salary.sql"
-    assert sal_mig.exists()
-    sal_sql = sal_mig.read_text(encoding="utf-8")
-    for tbl in ("salary_employers", "salary_records", "salary_components", "salary_component_mappings"):
-        assert f"CREATE TABLE IF NOT EXISTS {tbl}" in sal_sql
-    assert sal_sql.count("BIGSERIAL PRIMARY KEY") >= 4
+    # Verify apply_migrations runs pending .sql files once and skips on repeat
+    mig_dir = tmp_path / "migrations"
+    mig_dir.mkdir()
+    (mig_dir / "001_sample.sql").write_text("SELECT 1;", encoding="utf-8")
+    monkeypatch.setattr(db_mod, "MIGRATIONS_DIR", mig_dir)
 
     conn = _FakeMigrationConn()
     first = apply_migrations(conn)  # type: ignore[arg-type]
-    assert "001_foundation.sql" in first
+    assert first == ["001_sample.sql"]
 
     # Second run skips already applied migrations
     second = apply_migrations(conn)  # type: ignore[arg-type]

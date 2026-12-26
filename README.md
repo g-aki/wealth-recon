@@ -41,7 +41,7 @@ wealth-recon/
 │   ├── app/
 │   │   ├── main.py              # FastAPI app initialization, CORS & lifespan startup
 │   │   ├── routers/             # Modular FastAPI APIRouter modules (users_ingest, portfolio, audit_analytics, us_epf, wealth_planning, salary)
-│   │   ├── db.py                # PostgreSQL ThreadedConnectionPool, batching & versioned migrations
+│   │   ├── db.py                # PostgreSQL ThreadedConnectionPool, batching & schema init
 │   │   ├── privacy.py           # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
 │   │   ├── ingest.py            # Staged preview, SHA-256 idempotent ingestion & US lot snapshot replacement
 │   │   ├── compare.py           # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
@@ -51,8 +51,7 @@ wealth-recon/
 │   │   ├── salary/              # Payslip analytics, bank & RSU reconciliation, anomaly insights & exports
 │   │   └── parsers/             # Isolated BasePlatformParser implementations (incl. salary parsers)
 │   ├── data/                    # Public reference datasets (e.g. SBI TT USD/INR CSV)
-│   ├── migrations/              # Versioned SQL migrations (001_foundation.sql .. 007_performance_indexes.sql)
-│   ├── schema.sql               # PostgreSQL DDL
+│   ├── schema.sql               # Consolidated PostgreSQL DDL (all 25 tables & indexes)
 │   ├── requirements.txt         # Python dependencies
 │   └── .env.example             # Environment template
 ├── frontend/
@@ -118,6 +117,7 @@ cd frontend && npm test && npm run build
 ## Documentation
 
 - [Architecture & Data Flow](docs/ARCHITECTURE.md)
+- [Database Schema & Tables](docs/DATABASE.md)
 - [REST API Reference](docs/API.md)
 
 ## License

@@ -1,9 +1,13 @@
 # Wealth Recon REST API Reference
 
 Base URL (local dev): `http://127.0.0.1:8000`  
-Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
+Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`  
+Related docs: [System Architecture](ARCHITECTURE.md) | [Database Schema](DATABASE.md)
 
-All portfolio, holding, transaction, and audit endpoints accept `user_id` (query parameter, default `1`) for strict multi-user isolation.
+### Conventions & Privacy Guarantees
+- **Multi-User Scoping:** Portfolio, holding, transaction, and audit endpoints accept `user_id` (query/path parameter, default `1`). Consolidated endpoints also accept `user_ids` (comma-separated IDs or `"all"`).
+- **Error Format:** Non-2xx responses return JSON `{ "detail": "<message>" }` with standard HTTP status codes (`400` validation error, `404` not found, `409` conflict, `500` server error).
+- **PII Masking:** Salary endpoints mask PAN, UAN, PF number, bank account, and employee ID (`pan_masked`, `uan_masked`, etc.) and omit `employee_name`. EPF and preview endpoints mask `uan` and `member_id` via `app/privacy.py`.
 
 ---
 
