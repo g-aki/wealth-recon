@@ -6,7 +6,7 @@
 
 ## What Wealth Recon Does
 
-- **Unified Wealth Overview (India INR + Foreign Stocks + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), Foreign equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with combined Asset/Platform allocation (live **SBI TT Buy** FX conversion), a scalable **Indian Brokers Hub** (`All Brokers`, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`, `CDSL CAS`), and collapsible paginated tables.
+- **Unified Wealth Overview (India INR + Foreign Stocks + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), Foreign equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with combined Asset/Platform allocation (historical **SBI TT Buy** FX conversion), a scalable **Indian Brokers Hub** (`All Brokers`, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`, `CDSL CAS`), and collapsible paginated tables.
 - **Two-Step Upload & Review Flow:** Stages uploaded statements for **Parse & Review → Inline Edit → Approve or Discard** before writing to PostgreSQL, flags missing tickers (`UNKNOWN_SYMBOL`), and automatically replaces prior US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) on re-upload to prevent double-counting.
 - **Independent Holdings & Capital Gains Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records, and **FIFO** tradebooks—plus FY-wise **Year-Wise Purchases (Buy / Sell / Net)** and **Realized Capital Gains (STCG / LTCG)** across Indian brokers.
 - **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
@@ -78,15 +78,31 @@ wealth-recon/
 │   ├── package.json
 │   └── vitest.config.ts
 ├── docs/
+│   ├── INSTALLATION.md              # Cross-platform setup, .env & troubleshooting
 │   ├── ARCHITECTURE.md              # System, ER & audit flow diagrams
 │   ├── DATABASE.md                  # PostgreSQL schema & table reference
-│   └── API.md                       # Complete REST API reference
+│   ├── API.md                       # Complete REST API reference
+│   ├── PARSERS.md                   # Supported formats, normalization & adding parsers
+│   └── LIMITATIONS.md               # Experimental features, calculation & security boundaries
+├── website/                         # Static GitHub Pages documentation site
 ├── start.sh                         # Convenience dev script (starts backend :8000 and frontend :5173)
 ├── GEMINI.md                        # Local privacy & PII protection rules
 └── LICENSE                          # MIT License
 ```
 
-> **Security Note:** Wealth Recon is designed strictly as a **local-first, single-machine** application without user authentication. Keep the backend and frontend bound to `127.0.0.1` and do not expose them to untrusted networks.
+> **Privacy & Security:** Wealth Recon runs strictly on `127.0.0.1` with zero external telemetry or cloud uploads, and masks PAN, UAN, EPF Member ID, Bank A/C, and Employee IDs via `backend/app/privacy.py`. It does **not** provide built-in user authentication or encryption at rest—rely on OS full-disk encryption and never expose ports `8000`/`5173`/`5432` to untrusted networks.
+
+**Tech Stack:** Python 3.9+ (FastAPI, `pdfplumber`, `openpyxl`, `xlrd`, `psycopg2-binary`), PostgreSQL 16+ (25 tables), React 18 + TypeScript + Vite + Tailwind CSS + Recharts.
+
+---
+
+## Known Limitations
+
+- **Single-machine local use only:** No built-in login, session auth, or TLS.
+- **Format-specific parsers:** Employer payslips currently target Flipkart, Microsoft India, and VMware India; upstream broker/bank layout changes require parser updates.
+- **No live price/FX feed:** Foreign equity conversions use seeded historical SBI TT Buy rates (`fx_rates.py`).
+
+See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for full details.
 
 ---
 
@@ -136,9 +152,13 @@ cd frontend && npm test && npm run build
 
 ## Documentation
 
+- [Installation & Setup Guide](docs/INSTALLATION.md)
 - [Architecture & Data Flow](docs/ARCHITECTURE.md)
 - [Database Schema & Tables](docs/DATABASE.md)
 - [REST API Reference](docs/API.md)
+- [Parsers & Supported Formats](docs/PARSERS.md)
+- [Known Limitations](docs/LIMITATIONS.md)
+- [Public Documentation Website](https://g-aki.github.io/wealth-recon/)
 
 ## License
 
