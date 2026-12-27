@@ -253,3 +253,50 @@ def update_data_quality_issue(
     )
     row = conn.execute("SELECT * FROM data_quality_issues WHERE id = ?", (issue_id,)).fetchone()
     return dict(row) if row else None
+
+
+def get_data_completeness_summary(conn, user_id: int) -> Dict[str, Any]:
+    """Summarize open data-quality gaps, pending corporate actions, and FX rate availability."""
+    rows = conn.execute(
+        "SELECT status, category, severity FROM data_quality_issues WHERE user_id = ?",
+        (user_id,),
+    ).fetchall()
+
+    open_count = 0
+    ack_count = 0
+    resolved_count = 0
+    by_category: Dict[str, int] = {}
+    for r in rows:
+        st = str(r.get("status") or "OPEN").upper()
+        if st == "OPEN":
+            open_count += 1
+            cat = str(r.get("category") or "OTHER")
+            by_category[cat] = by_category.get(cat, 0) + 1
+        elif st == "ACKNOWLEDGED":
+            ack_count += 1
+        elif st == "RESOLVED":
+            resolved_count += 1
+
+    pending_ca_row = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM corporate_actions WHERE user_id = ? AND status = 'PENDING'",
+        (user_id,),
+    ).fetchone()
+    pending_ca = int(pending_ca_row["cnt"]) if pending_ca_row else 0
+
+    us_row = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM us_stock_lots WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    fx_row = conn.execute("SELECT COUNT(*) AS cnt FROM fx_rates").fetchone()
+    missing_fx = bool((us_row and int(us_row["cnt"]) > 0) and (not fx_row or int(fx_row["cnt"]) == 0))
+
+    status = "COMPLETE" if (open_count == 0 and pending_ca == 0 and not missing_fx) else "ATTENTION_NEEDED"
+    return {
+        "completeness_status": status,
+        "open_issues_count": open_count,
+        "acknowledged_issues_count": ack_count,
+        "resolved_issues_count": resolved_count,
+        "open_by_category": by_category,
+        "pending_corporate_actions_count": pending_ca,
+        "missing_fx_rates": missing_fx,
+    }

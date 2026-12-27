@@ -26,6 +26,7 @@ from app.corporate_actions import (
     update_corporate_action_status,
 )
 from app.data_quality import (
+    get_data_completeness_summary,
     list_data_quality_issues,
     run_data_quality_scan,
     update_data_quality_issue,
@@ -219,6 +220,15 @@ def get_data_quality_issues(
     conn = get_connection()
     try:
         return {"items": list_data_quality_issues(conn, user_id=user_id, status=status, severity=severity)}
+    finally:
+        conn.close()
+
+
+@router.get("/api/data-quality/completeness")
+def get_data_completeness(user_id: int = Query(default=1)):
+    conn = get_connection()
+    try:
+        return get_data_completeness_summary(conn, user_id=user_id)
     finally:
         conn.close()
 
