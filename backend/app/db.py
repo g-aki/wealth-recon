@@ -1,6 +1,7 @@
 import datetime
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any, Optional, Sequence
 
@@ -47,6 +48,52 @@ def _normalize_row(row: Optional[dict]) -> Optional[dict]:
     return out
 
 
+def _translate_placeholders(sql: str) -> str:
+    """Replace SQLite-style ? bind placeholders with %s outside string literals, quoted identifiers, and comments."""
+    if "?" not in sql:
+        return sql
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'" or ch == '"':
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = sql[i]
+                out.append(c)
+                i += 1
+                if c == quote:
+                    if i < n and sql[i] == quote:
+                        out.append(sql[i])
+                        i += 1
+                    else:
+                        break
+        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            end = sql.find("\n", i)
+            if end == -1:
+                out.append(sql[i:])
+                break
+            out.append(sql[i : end + 1])
+            i = end + 1
+        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                out.append(sql[i:])
+                break
+            out.append(sql[i : end + 2])
+            i = end + 2
+        elif ch == "?":
+            out.append("%s")
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 class PgCursor:
     """Thin wrapper around psycopg2 RealDictCursor supporting SQLite-style ? placeholders and lastrowid."""
 
@@ -84,10 +131,14 @@ class PgConnection:
         self.close()
 
     def execute(self, sql: str, params: Optional[Sequence[Any]] = None) -> PgCursor:
-        pg_sql = sql.replace("?", "%s")
+        pg_sql = _translate_placeholders(sql)
         stripped = pg_sql.lstrip()
         upper = stripped.upper()
-        is_insert = upper.startswith("INSERT INTO ") and "RETURNING " not in upper and "ON CONFLICT" not in upper
+        is_insert = (
+            upper.startswith("INSERT INTO ")
+            and not re.search(r"\bRETURNING\b", upper)
+            and not re.search(r"\bON\s+CONFLICT\b", upper)
+        )
 
         if is_insert:
             pg_sql = pg_sql.rstrip().rstrip(";") + " RETURNING id"
@@ -104,7 +155,7 @@ class PgConnection:
     def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> None:
         if not params_seq:
             return
-        pg_sql = sql.replace("?", "%s")
+        pg_sql = _translate_placeholders(sql)
         cur = self._conn.cursor()
         execute_batch(cur, pg_sql, params_seq, page_size=200)
 
