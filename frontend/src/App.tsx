@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
 import { apiPost } from "./api/client";
+import CreateFirstUserOnboarding from "./components/CreateFirstUserOnboarding";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
 import { usePortfolioData } from "./hooks/usePortfolioData";
@@ -24,6 +25,7 @@ export default function App() {
   const { theme, setTheme } = useTheme();
   const {
     users,
+    usersLoaded,
     activeUserId,
     setActiveUserId,
     kpis,
@@ -109,13 +111,14 @@ export default function App() {
             <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
               <Users className="h-4 w-4 text-sky-400" />
               <select
-                value={activeUserId}
+                value={users.length === 0 ? "" : activeUserId}
                 onChange={(e) => setActiveUserId(Number(e.target.value))}
-                className="bg-transparent text-sm font-medium text-white focus:outline-none"
+                disabled={users.length === 0}
+                className="bg-transparent text-sm font-medium text-white focus:outline-none disabled:text-slate-400"
                 title="Active Portfolio User"
               >
                 {users.length === 0 ? (
-                  <option value={1}>Default Portfolio</option>
+                  <option value="">No users yet</option>
                 ) : (
                   users.map((u) => (
                     <option key={u.id} value={u.id} className="bg-slate-900 text-white">
@@ -142,7 +145,7 @@ export default function App() {
 
             <button
               onClick={() => {
-                setUserModalTab("upload");
+                setUserModalTab(users.length === 0 ? "users" : "upload");
                 setUserModalOpen(true);
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
@@ -154,7 +157,7 @@ export default function App() {
             <div className="relative">
             <button
               onClick={() => setSyncMenuOpen((o) => !o)}
-              disabled={syncing}
+              disabled={syncing || users.length === 0}
               className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
@@ -213,13 +216,26 @@ export default function App() {
         </div>
       </header>
 
-      <PageNav
-        activePage={activePage}
-        onSelect={setActivePage}
-        missingGapsCount={timeline?.paytm_eq_tradebook.missing_gaps.length ?? 0}
-      />
+      {(!usersLoaded || users.length > 0) && (
+        <PageNav
+          activePage={activePage}
+          onSelect={setActivePage}
+          missingGapsCount={timeline?.paytm_eq_tradebook.missing_gaps.length ?? 0}
+        />
+      )}
 
       <main className="mx-auto max-w-7xl px-6 py-6">
+        {usersLoaded && users.length === 0 ? (
+          <CreateFirstUserOnboarding
+            onUserCreated={async (newUserId) => {
+              setActiveUserId(newUserId);
+              await fetchUsers();
+              setUserModalTab("upload");
+              setUserModalOpen(true);
+            }}
+          />
+        ) : (
+          <>
         {syncMessage && (
           <div className="mb-4 flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
             <span>{syncMessage}</span>
@@ -319,6 +335,8 @@ export default function App() {
           />
         )}
         </Suspense>
+          </>
+        )}
       </main>
 
       <UserPortfolioModal

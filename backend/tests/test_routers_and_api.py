@@ -142,3 +142,75 @@ def test_pg_connection_sql_translation_and_context_manager():
         # Empty executemany is a safe no-op
         conn.executemany("INSERT INTO fx_rates (rate_date) VALUES (?)", [])
     assert raw.closed is True
+
+
+def test_init_db_does_not_seed_default_user(monkeypatch):
+    from app import db as db_mod
+
+    executed_sql = []
+
+    class _MockConn:
+        def executescript(self, s):
+            executed_sql.append(s)
+
+        def execute(self, sql, params=None):
+            executed_sql.append(sql)
+            return _FakeRawCursor()
+
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db_mod, "get_connection", lambda: _MockConn())
+    monkeypatch.setattr(db_mod, "apply_migrations", lambda conn: [])
+
+    db_mod.init_db()
+    assert not any("INSERT INTO users" in s for s in executed_sql)
+
+
+def test_load_overview_holdings_cdsl_fallback_without_duplication():
+    from app.routers.portfolio import _load_overview_holdings
+
+    class _Cur:
+        def __init__(self, rows=None, one=None):
+            self._rows = rows or []
+            self._one = one
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return self._one
+
+    # Case 1: Primary broker holdings exist -> CDSL_CAS must NOT be included
+    class _ConnWithPrimary:
+        def execute(self, sql, params=None):
+            if "source_system IN ('Groww', 'Zerodha')" in sql:
+                return _Cur(rows=[{"id": 1, "source_system": "Groww", "current_value": "1000"}])
+            raise AssertionError(f"Unexpected fallback query when primary exists: {sql}")
+
+    rows, used_fallback, dt = _load_overview_holdings(_ConnWithPrimary(), user_id=1)
+    assert len(rows) == 1
+    assert rows[0]["source_system"] == "Groww"
+    assert used_fallback is False
+    assert dt is None
+
+    # Case 2: No primary holdings -> falls back ONLY to latest CDSL_CAS as_of_date
+    class _ConnCdslOnly:
+        def execute(self, sql, params=None):
+            if "source_system IN ('Groww', 'Zerodha')" in sql:
+                return _Cur(rows=[])
+            if "SELECT MAX(as_of_date)" in sql:
+                return _Cur(one={"latest_dt": "2026-11-30"})
+            if "AND as_of_date = ?" in sql:
+                assert params == (1, "2026-11-30")
+                return _Cur(rows=[{"id": 10, "source_system": "CDSL_CAS", "as_of_date": "2026-11-30"}])
+            raise AssertionError(f"Unexpected query: {sql}")
+
+    rows, used_fallback, dt = _load_overview_holdings(_ConnCdslOnly(), user_id=1)
+    assert len(rows) == 1
+    assert rows[0]["id"] == 10
+    assert used_fallback is True
+    assert dt == "2026-11-30"

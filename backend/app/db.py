@@ -222,15 +222,6 @@ def init_db(_db_path: Any = None) -> None:
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         conn.executescript(schema_sql)
         apply_migrations(conn)
-
-        row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
-        if row and row["cnt"] == 0:
-            conn._conn.cursor().execute(
-                "INSERT INTO users (id, name, slug, email) VALUES (1, 'Default Portfolio', 'default', NULL)"
-            )
-            conn._conn.cursor().execute(
-                "SELECT setval(pg_get_serial_sequence('users', 'id'), COALESCE((SELECT MAX(id) FROM users), 1), true)"
-            )
         conn.commit()
     finally:
         conn.close()

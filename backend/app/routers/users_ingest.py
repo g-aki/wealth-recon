@@ -109,8 +109,6 @@ def create_user(payload: CreateUserRequest):
 
 @router.delete("/api/users/{user_id}")
 def delete_user(user_id: int):
-    if user_id == 1:
-        raise HTTPException(status_code=400, detail="Cannot delete primary default user")
     conn = get_connection()
     try:
         row = conn.execute("SELECT id, slug FROM users WHERE id = ?", (user_id,)).fetchone()

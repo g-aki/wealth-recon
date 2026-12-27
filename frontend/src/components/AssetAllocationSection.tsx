@@ -6,6 +6,7 @@ const PLATFORM_COLORS: Record<string, string> = {
   "Paytm Money": "#14b8a6",
   Zerodha: "#f59e0b",
   CAMS: "#818cf8",
+  "CDSL CAS": "#8b5cf6",
 };
 
 export function computeAllocation(holdings: Holding[]): AssetAllocation[] {
@@ -49,16 +50,33 @@ export function computePlatformAllocation(holdings: Holding[]): AssetAllocation[
     { count: number; invested: number; current: number; pnl: number }
   > = {};
 
+  const isPrimary = (h: Holding) =>
+    h.source_system === "Groww" ||
+    h.source_system === "Zerodha" ||
+    (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
+
+  const hasPrimary = holdings.some(isPrimary);
+  const latestCdslDate = !hasPrimary
+    ? holdings
+        .filter((h) => h.source_system === "CDSL_CAS" && h.as_of_date)
+        .map((h) => String(h.as_of_date))
+        .sort()
+        .pop() ?? null
+    : null;
+
   let totalCurrent = 0;
   for (const h of holdings) {
-    const isPrimary =
-      h.source_system === "Groww" ||
-      h.source_system === "Zerodha" ||
-      (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
-    if (!isPrimary) continue;
+    if (hasPrimary) {
+      if (!isPrimary(h)) continue;
+    } else {
+      if (h.source_system !== "CDSL_CAS") continue;
+      if (latestCdslDate && String(h.as_of_date ?? "") !== latestCdslDate) continue;
+    }
 
     const plat =
-      h.source_system === "Zerodha"
+      h.source_system === "CDSL_CAS"
+        ? "CDSL CAS"
+        : h.source_system === "Zerodha"
         ? "Zerodha"
         : h.source_platform === "Paytm Money" || h.source_platform === "External"
         ? "Paytm Money"

@@ -31,11 +31,32 @@ describe("usePortfolioData", () => {
     expect(result.current.kpis?.current_value).toBe(1000);
   });
 
+  it("skips portfolio fetches when no users exist yet", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/users")) {
+        return new Response(JSON.stringify({ users: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const { result } = renderHook(() => usePortfolioData());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.usersLoaded).toBe(true);
+    expect(result.current.users).toHaveLength(0);
+    expect(result.current.error).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("surfaces ApiError detail when an API endpoint fails", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.startsWith("/api/users")) {
-        return new Response(JSON.stringify({ users: [] }), { status: 200 });
+        return new Response(
+          JSON.stringify({ users: [{ id: 1, name: "Priya", slug: "priya", files_count: 0, holdings_count: 0, transactions_count: 0 }] }),
+          { status: 200 }
+        );
       }
       if (url.startsWith("/api/dashboard/summary")) {
         return new Response(JSON.stringify({ detail: "Database unavailable" }), { status: 503 });

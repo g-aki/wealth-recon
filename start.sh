@@ -2,6 +2,17 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="$ROOT_DIR/backend/.env"
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+  echo "Loaded environment from backend/.env (PGDATABASE=${PGDATABASE:-wealth_recon_db})"
+else
+  echo "Warning: $ENV_FILE not found (using default DB settings). Copy backend/.env.example to backend/.env to customize."
+fi
 
 stop_port() {
   local port="$1"

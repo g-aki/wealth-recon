@@ -17,21 +17,55 @@ from app.foundation import (
 router = APIRouter()
 
 
+def _load_overview_holdings(conn, user_id: int) -> tuple[list[dict], bool, Optional[str]]:
+    """Return primary broker holdings, or latest CDSL_CAS snapshot if no primary holdings exist."""
+    primary = conn.execute(
+        """
+        SELECT * FROM consolidated_holdings
+        WHERE user_id = ?
+          AND (
+            source_system IN ('Groww', 'Zerodha')
+            OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
+          )
+        """,
+        (user_id,),
+    ).fetchall()
+    if primary:
+        return primary, False, None
+
+    latest_row = conn.execute(
+        """
+        SELECT MAX(as_of_date) AS latest_dt
+        FROM consolidated_holdings
+        WHERE user_id = ? AND source_system = 'CDSL_CAS' AND as_of_date IS NOT NULL
+        """,
+        (user_id,),
+    ).fetchone()
+    latest_dt = latest_row["latest_dt"] if latest_row and latest_row["latest_dt"] else None
+    if latest_dt:
+        cdsl_rows = conn.execute(
+            """
+            SELECT * FROM consolidated_holdings
+            WHERE user_id = ? AND source_system = 'CDSL_CAS' AND as_of_date = ?
+            """,
+            (user_id, latest_dt),
+        ).fetchall()
+    else:
+        cdsl_rows = conn.execute(
+            """
+            SELECT * FROM consolidated_holdings
+            WHERE user_id = ? AND source_system = 'CDSL_CAS'
+            """,
+            (user_id,),
+        ).fetchall()
+    return cdsl_rows, bool(cdsl_rows), str(latest_dt) if latest_dt else None
+
+
 @router.get("/api/dashboard/summary")
 def dashboard_summary(user_id: int = Query(default=1)):
     conn = get_connection()
     try:
-        holdings = conn.execute(
-            """
-            SELECT * FROM consolidated_holdings
-            WHERE user_id = ?
-              AND (
-                source_system IN ('Groww', 'Zerodha')
-                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
-              )
-            """,
-            (user_id,),
-        ).fetchall()
+        holdings, using_cdsl_cas_fallback, cdsl_cas_as_of_date = _load_overview_holdings(conn, user_id)
         tx_counts_by_source = {
             r["source_system"]: r["cnt"]
             for r in conn.execute(
@@ -97,6 +131,8 @@ def dashboard_summary(user_id: int = Query(default=1)):
                 paytm_stocks_invested += inv
                 paytm_stocks_value += cur
                 paytm_stocks_count += 1
+            elif h["source_system"] == "CDSL_CAS":
+                pass
             elif h["source_platform"] == "External":
                 paytm_external_invested += inv
                 paytm_external_count += 1
@@ -171,6 +207,8 @@ def dashboard_summary(user_id: int = Query(default=1)):
                 "paytm_tx_count": paytm_tx_count,
                 "cams_tx_count": cams_tx_count,
                 "total_tx_all_sources": total_tx_all_sources,
+                "using_cdsl_cas_fallback": using_cdsl_cas_fallback,
+                "cdsl_cas_as_of_date": cdsl_cas_as_of_date,
             },
             "asset_allocation": breakdown,
             "source_files": [dict(f) for f in files],

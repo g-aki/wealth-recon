@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -184,6 +184,17 @@ export default function UserPortfolioModal({
   const [newEmail, setNewEmail] = useState("");
   const [creating, setCreating] = useState(false);
   const [userError, setUserError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(users.length === 0 ? "users" : initialTab);
+  }, [open, initialTab, users.length]);
+
+  useEffect(() => {
+    if (users.length > 0 && !users.some((u) => u.id === uploadUserId)) {
+      setUploadUserId(activeUserId || users[0].id);
+    }
+  }, [users, activeUserId, uploadUserId]);
 
   if (!open) return null;
 
@@ -995,7 +1006,7 @@ export default function UserPortfolioModal({
                           Switch
                         </button>
                       )}
-                      {u.id !== 1 && (
+                      {users.length > 0 && (
                         <button
                           onClick={() => handleDeleteUser(u.id, u.name)}
                           className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"

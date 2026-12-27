@@ -60,7 +60,20 @@ def _sha256(file_path: Path) -> str:
 def _parse_any_file(file_path: Path) -> ParsedStatement:
     parser = resolve_parser(file_path)
     if parser is None:
-        raise ValueError(f"No registered parser found for {file_path}")
+        if file_path.suffix.lower() == ".pdf":
+            try:
+                from app.parsers.salary.base import SalaryDocumentContext, SalaryDocumentDetector
+
+                ctx = SalaryDocumentContext(file_path)
+                if SalaryDocumentDetector().detect(ctx).is_salary_document:
+                    raise ValueError(
+                        "Detected a salary payslip PDF. Please upload salary payslips from the Salary → Upload Payslips tab."
+                    )
+            except ValueError:
+                raise
+            except Exception:
+                pass
+        raise ValueError(f"No registered parser found for {file_path.name}")
     return parser.parse(file_path)
 
 

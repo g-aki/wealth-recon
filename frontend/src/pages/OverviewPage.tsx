@@ -80,22 +80,43 @@ export default function OverviewPage({
 
   const platformAllocation = useMemo(() => computePlatformAllocation(holdings), [holdings]);
 
-  // Deduplicated primary consolidated holdings (Groww all + Paytm Demat Equity/ETF + Zerodha)
+  const isPrimaryHolding = (h: Holding) =>
+    h.source_system === "Groww" ||
+    h.source_system === "Zerodha" ||
+    (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
+
+  const hasPrimaryHoldings = useMemo(() => holdings.some(isPrimaryHolding), [holdings]);
+  const latestCdslAsOfDate = useMemo(() => {
+    if (hasPrimaryHoldings) return null;
+    return (
+      holdings
+        .filter((h) => h.source_system === "CDSL_CAS" && h.as_of_date)
+        .map((h) => String(h.as_of_date))
+        .sort()
+        .pop() ?? null
+    );
+  }, [holdings, hasPrimaryHoldings]);
+
+  // Deduplicated primary consolidated holdings (Groww all + Paytm Demat Equity/ETF + Zerodha),
+  // falling back to the latest CDSL_CAS snapshot only when no primary broker holdings exist.
   const consolidatedHoldings = useMemo(() => {
     return holdings.filter((h) => {
-      const isPrimary =
-        h.source_system === "Groww" ||
-        h.source_system === "Zerodha" ||
-        (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
-      if (!isPrimary) return false;
+      if (hasPrimaryHoldings) {
+        if (!isPrimaryHolding(h)) return false;
+      } else {
+        if (h.source_system !== "CDSL_CAS") return false;
+        if (latestCdslAsOfDate && String(h.as_of_date ?? "") !== latestCdslAsOfDate) return false;
+      }
       if (assetFilter.length > 0 && !assetFilter.includes(h.asset_class)) return false;
-      const plat =
-        h.source_platform === "Paytm Money" || h.source_platform === "External"
-          ? "Paytm"
-          : h.source_platform === "Zerodha"
-          ? "Zerodha"
-          : "Groww";
-      if (platformFilter.length > 0 && !platformFilter.includes(plat)) return false;
+      if (hasPrimaryHoldings) {
+        const plat =
+          h.source_platform === "Paytm Money" || h.source_platform === "External"
+            ? "Paytm"
+            : h.source_platform === "Zerodha"
+            ? "Zerodha"
+            : "Groww";
+        if (platformFilter.length > 0 && !platformFilter.includes(plat)) return false;
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         const hay = `${h.instrument_name} ${h.isin ?? ""} ${h.folio_no ?? ""} ${h.source_platform}`.toLowerCase();
@@ -103,7 +124,7 @@ export default function OverviewPage({
       }
       return true;
     });
-  }, [holdings, assetFilter, platformFilter, search]);
+  }, [holdings, hasPrimaryHoldings, latestCdslAsOfDate, assetFilter, platformFilter, search]);
 
   const holdingsPager = usePagination(consolidatedHoldings, 25);
 
@@ -225,6 +246,17 @@ export default function OverviewPage({
             </div>
           </div>
         </div>
+
+        {kpis?.using_cdsl_cas_fallback && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+            <Database className="h-4 w-4 shrink-0 text-sky-400" />
+            <span>
+              Showing Indian holdings from your latest <strong>CDSL CAS</strong> snapshot
+              {kpis.cdsl_cas_as_of_date ? ` (${kpis.cdsl_cas_as_of_date})` : ""} as a fallback
+              because no primary broker holdings (Groww / Paytm / Zerodha) are uploaded yet.
+            </span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <button
@@ -488,6 +520,7 @@ export default function OverviewPage({
                     className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                   />
                 </div>
+                {hasPrimaryHoldings && (
                 <MultiSelectDropdown
                   label="Platform"
                   options={[
@@ -498,6 +531,7 @@ export default function OverviewPage({
                   selected={platformFilter}
                   onChange={setPlatformFilter}
                 />
+                )}
                 <MultiSelectDropdown
                   label="Asset Class"
                   options={[

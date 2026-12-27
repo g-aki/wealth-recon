@@ -21,6 +21,8 @@ export interface KPIs {
   paytm_tx_count: number;
   cams_tx_count: number;
   total_tx_all_sources: number;
+  using_cdsl_cas_fallback?: boolean;
+  cdsl_cas_as_of_date?: string | null;
 }
 
 export interface AssetAllocation {

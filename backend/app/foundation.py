@@ -220,14 +220,48 @@ def get_consolidated_summary(conn, target_user_ids: List[int]) -> Dict[str, Any]
         in_row = conn.execute(
             """
             SELECT COALESCE(SUM(invested_value), 0) AS inv,
-                   COALESCE(SUM(current_value), 0) AS cur
+                   COALESCE(SUM(current_value), 0) AS cur,
+                   COUNT(*) AS cnt
             FROM consolidated_holdings
             WHERE user_id = ?
               AND market = 'IN'
-              AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
+              AND (
+                source_system IN ('Groww', 'Zerodha')
+                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
+              )
             """,
             (uid,),
         ).fetchone()
+        if not in_row or int(in_row["cnt"] or 0) == 0:
+            latest_cdsl = conn.execute(
+                """
+                SELECT MAX(as_of_date) AS latest_dt
+                FROM consolidated_holdings
+                WHERE user_id = ? AND market = 'IN' AND source_system = 'CDSL_CAS' AND as_of_date IS NOT NULL
+                """,
+                (uid,),
+            ).fetchone()
+            latest_dt = latest_cdsl["latest_dt"] if latest_cdsl and latest_cdsl["latest_dt"] else None
+            if latest_dt:
+                in_row = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(invested_value), 0) AS inv,
+                           COALESCE(SUM(current_value), 0) AS cur
+                    FROM consolidated_holdings
+                    WHERE user_id = ? AND market = 'IN' AND source_system = 'CDSL_CAS' AND as_of_date = ?
+                    """,
+                    (uid, latest_dt),
+                ).fetchone()
+            else:
+                in_row = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(invested_value), 0) AS inv,
+                           COALESCE(SUM(current_value), 0) AS cur
+                    FROM consolidated_holdings
+                    WHERE user_id = ? AND market = 'IN' AND source_system = 'CDSL_CAS'
+                    """,
+                    (uid,),
+                ).fetchone()
         us_row = conn.execute(
             """
             SELECT COALESCE(SUM(cost_basis), 0) AS cost_usd,

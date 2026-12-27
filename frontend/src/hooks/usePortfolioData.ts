@@ -26,6 +26,7 @@ import {
 
 export function usePortfolioData() {
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [usersLoaded, setUsersLoaded] = useState(false);
   const [activeUserId, setActiveUserId] = useState<number>(() => {
     const saved = localStorage.getItem("wealth_recon_user_id");
     return saved ? Number(saved) || 1 : 1;
@@ -67,6 +68,8 @@ export function usePortfolioData() {
       }
     } catch {
       // ignore transient user fetch error
+    } finally {
+      setUsersLoaded(true);
     }
   }, [activeUserId]);
 
@@ -155,15 +158,22 @@ export function usePortfolioData() {
   }, [fetchUsers]);
 
   useEffect(() => {
+    if (!usersLoaded) return;
+    if (users.length === 0) {
+      abortRef.current?.abort();
+      setLoading(false);
+      return;
+    }
     localStorage.setItem("wealth_recon_user_id", String(activeUserId));
     fetchAll(activeUserId);
     return () => {
       abortRef.current?.abort();
     };
-  }, [activeUserId, fetchAll]);
+  }, [activeUserId, fetchAll, users.length, usersLoaded]);
 
   return {
     users,
+    usersLoaded,
     activeUserId,
     setActiveUserId,
     kpis,
