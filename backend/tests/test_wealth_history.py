@@ -41,17 +41,22 @@ def test_build_monthly_net_worth_series_actual_vs_reconstructed():
     assert series[0]["month"] == "2026-10"
     assert series[0]["provenance"] == "RECONSTRUCTED"
     assert series[0]["net_worth_inr"] == 100000.0
+    assert series[0]["india_investments_inr"] == 100000.0
+    assert series[0]["mom_change_inr"] is None
 
     # 2026-11 uses ACTUAL snapshot
     assert series[1]["month"] == "2026-11"
     assert series[1]["provenance"] == "ACTUAL"
     assert series[1]["net_worth_inr"] == 4000000.0
+    assert series[1]["mom_change_inr"] == 3900000.0
 
     # 2026-12 uses current ACTUAL totals
     assert series[2]["month"] == "2026-12"
     assert series[2]["provenance"] == "ACTUAL"
     assert series[2]["net_worth_inr"] == 4300000.0
     assert res["summary"]["mom_change_inr"] == 300000.0
+    assert res["summary"]["peak_month"] == "2026-12"
+    assert res["summary"]["peak_net_worth_inr"] == 4300000.0
 
 
 def test_build_monthly_net_worth_custom_fy_range():

@@ -38,7 +38,7 @@ Related docs: [System Architecture](ARCHITECTURE.md) | [Database Schema](DATABAS
 
 | Method | Endpoint | Description | Query Parameters |
 | --- | --- | --- | --- |
-| `GET` | `/api/dashboard/summary` | Deduplicated India INR KPIs, asset & platform allocation, cash balances, and imported `source_files` | `user_id` |
+| `GET` | `/api/dashboard/summary` | Deduplicated India INR KPIs (primary broker holdings, falling back to latest `CDSL_CAS` snapshot if none exist), asset & platform allocation, cash balances, and `source_files` | `user_id` |
 | `GET` | `/api/holdings` | List holdings across all or filtered source systems | `user_id`, `user_ids` (optional comma-separated or `all`), `source_system` (`All`, `Groww`, `Paytm_PDF`, `Zerodha`, `CAMS_PDF`, `CDSL_CAS`), `asset_class` (`All` or specific) |
 | `GET` | `/api/transactions` | List normalized buy/sell/dividend transactions | `user_id`, `user_ids` (optional comma-separated or `all`), `source_system`, `asset_class`, `search` |
 | `GET` | `/api/transactions/linked-mf` | Cross-source linked MF events (deduplicating Groww, Paytm, CAMS PDF, CAMS XLS) | `user_id` |
@@ -133,7 +133,7 @@ Related docs: [System Architecture](ARCHITECTURE.md) | [Database Schema](DATABAS
 
 | Method | Endpoint | Description | Parameters / Body |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/wealth/history` | Monthly historical net worth (`ACTUAL` snapshots + `RECONSTRUCTED` cost-basis history) in INR & USD | Query: `user_id`, `months` (`3..120`, default `12`) |
+| `GET` | `/api/wealth/history` | Monthly historical net worth (`ACTUAL` snapshots + `RECONSTRUCTED` cost-basis history) with per-bucket asset breakdown, MoM deltas, peak/CAGR summary in INR & USD | Query: `user_id`, `months` (`3..120`, default `12`), `start_date`, `end_date` (optional `YYYY-MM-DD`) |
 | `POST` | `/api/wealth/snapshots/capture` | Capture and persist an `ACTUAL` point-in-time net worth snapshot | Query: `user_id`, `granularity` (`DAILY`, `MONTHLY`, `YEARLY`) |
 | `GET` | `/api/analytics/attribution` | Wealth creation attribution (contributions, market appreciation, RSU/ESPP, FX impact, EPF, dividends, US XIRR) | Query: `user_id` |
 

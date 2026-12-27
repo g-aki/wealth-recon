@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from app.analytics import compute_xirr, get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
+from app.foundation import get_consolidated_summary
 from app.fx_rates import get_fx_resolver
 from app.income_analytics import get_dividend_analytics
 
@@ -118,11 +119,26 @@ def build_monthly_net_worth_series(
             liab_inr = float(snap["total_liabilities"])
             net_inr = float(snap["net_worth"])
             prov = "ACTUAL"
+            b_raw = snap.get("breakdown_json")
+            b_dict = json.loads(b_raw) if isinstance(b_raw, str) else (b_raw if isinstance(b_raw, dict) else {})
+            india_inr = float(b_dict.get("india_investments_inr") or b_dict.get("market_and_epf_assets_inr") or 0.0)
+            us_inr_val = float(b_dict.get("us_stocks_inr") or 0.0)
+            epf_inr_val = float(b_dict.get("epf_inr") or 0.0)
+            other_inr_val = float(b_dict.get("other_assets_inr") or max(0.0, gross_inr - india_inr - us_inr_val - epf_inr_val))
         elif is_current_month:
             gross_inr = float(current_totals.get("gross_assets_inr") or 0.0)
             liab_inr = float(current_totals.get("total_liabilities_inr") or 0.0)
             net_inr = float(current_totals.get("net_worth_inr") or 0.0)
             prov = "ACTUAL"
+            india_inr = float(current_totals.get("india_investments_inr") or 0.0)
+            us_inr_val = float(current_totals.get("us_stocks_inr") or 0.0)
+            epf_inr_val = float(current_totals.get("epf_inr") or 0.0)
+            if india_inr == 0.0 and us_inr_val == 0.0 and epf_inr_val == 0.0:
+                india_inr = float(current_totals.get("market_and_epf_assets_inr") or 0.0)
+            other_inr_val = float(
+                current_totals.get("other_assets_inr")
+                or max(0.0, gross_inr - india_inr - us_inr_val - epf_inr_val)
+            )
         else:
             # Reconstruct from cumulative historical inflows/balances up to month_end
             in_net_invested = 0.0
@@ -161,9 +177,21 @@ def build_monthly_net_worth_series(
                 elif cat != "INSURANCE":
                     bs_assets += float(it.get("current_value") or it.get("principal_or_cost") or 0) * own
 
-            gross_inr = max(0.0, in_net_invested) + us_inr + max(0.0, epf_cum) + bs_assets
+            india_inr = max(0.0, in_net_invested)
+            us_inr_val = us_inr
+            epf_inr_val = max(0.0, epf_cum)
+            other_inr_val = bs_assets
+            gross_inr = india_inr + us_inr_val + epf_inr_val + other_inr_val
             net_inr = gross_inr - liab_inr
             prov = "RECONSTRUCTED"
+
+        prev_net = series[-1]["net_worth_inr"] if series else None
+        mom_delta = round(net_inr - prev_net, 2) if prev_net is not None else None
+        mom_pct = (
+            round(((net_inr - prev_net) / abs(prev_net)) * 100.0, 2)
+            if prev_net is not None and abs(prev_net) > 0
+            else None
+        )
 
         series.append(
             {
@@ -174,12 +202,33 @@ def build_monthly_net_worth_series(
                 "total_liabilities_inr": round(liab_inr, 2),
                 "net_worth_inr": round(net_inr, 2),
                 "net_worth_usd": round(net_inr / usd_inr_rate, 2) if usd_inr_rate > 0 else 0.0,
+                "india_investments_inr": round(india_inr, 2),
+                "us_stocks_inr": round(us_inr_val, 2),
+                "epf_inr": round(epf_inr_val, 2),
+                "other_assets_inr": round(other_inr_val, 2),
+                "mom_change_inr": mom_delta,
+                "mom_change_pct": mom_pct,
             }
         )
 
     current_nw = series[-1]["net_worth_inr"] if series else 0.0
     prev_month_nw = series[-2]["net_worth_inr"] if len(series) >= 2 else 0.0
     prev_year_nw = series[0]["net_worth_inr"] if len(series) >= 12 else 0.0
+    start_nw = series[0]["net_worth_inr"] if series else 0.0
+    period_change = round(current_nw - start_nw, 2) if len(series) >= 2 else 0.0
+    period_change_pct = (
+        round((period_change / abs(start_nw)) * 100.0, 2)
+        if len(series) >= 2 and abs(start_nw) > 0
+        else None
+    )
+    peak_pt = max(series, key=lambda p: p["net_worth_inr"]) if series else None
+    low_pt = min(series, key=lambda p: p["net_worth_inr"]) if series else None
+    years_span = (len(series) - 1) / 12.0 if len(series) >= 13 else 0.0
+    cagr_pct = (
+        round((((current_nw / start_nw) ** (1.0 / years_span)) - 1.0) * 100.0, 2)
+        if years_span >= 1.0 and start_nw > 0 and current_nw > 0
+        else None
+    )
 
     return {
         "summary": {
@@ -187,6 +236,13 @@ def build_monthly_net_worth_series(
             "previous_month_net_worth_inr": round(prev_month_nw, 2),
             "mom_change_inr": round(current_nw - prev_month_nw, 2),
             "yoy_change_inr": round(current_nw - prev_year_nw, 2) if len(series) >= 12 else None,
+            "period_change_inr": period_change,
+            "period_change_pct": period_change_pct,
+            "peak_net_worth_inr": peak_pt["net_worth_inr"] if peak_pt else 0.0,
+            "peak_month": peak_pt["month"] if peak_pt else None,
+            "low_net_worth_inr": low_pt["net_worth_inr"] if low_pt else 0.0,
+            "low_month": low_pt["month"] if low_pt else None,
+            "cagr_pct": cagr_pct,
             "usd_inr_rate": usd_inr_rate,
             "actual_snapshots_count": len(actual_snapshots),
         },
@@ -239,6 +295,13 @@ def get_wealth_history(
     bs = get_balance_sheet_summary(conn, user_id=user_id)
     fx = get_fx_resolver("USD")
     usd_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
+    cons_totals = (get_consolidated_summary(conn, [user_id]).get("totals") or {})
+    enriched_totals = {
+        **(bs.get("totals") or {}),
+        "india_investments_inr": float(cons_totals.get("india_current_inr") or 0.0),
+        "us_stocks_inr": float(cons_totals.get("us_value_inr") or 0.0),
+        "epf_inr": float(cons_totals.get("epf_corpus_inr") or 0.0),
+    }
 
     return build_monthly_net_worth_series(
         actual_snapshots=actual_snapshots,
@@ -246,7 +309,7 @@ def get_wealth_history(
         us_lots=us_lots,
         epf_entries=epf_entries,
         bs_items=bs.get("items", []),
-        current_totals=bs.get("totals", {}),
+        current_totals=enriched_totals,
         usd_inr_rate=float(usd_rate),
         months=months,
         start_date=start_date,
