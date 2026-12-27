@@ -25,3 +25,15 @@ SmartAuditor processes sensitive personal financial documents locally. To ensure
 
 ## 4. Open-Source & Git Hygiene
 - Ensure `private_docs/`, `data/`, `*.db`, and any raw statement files remain listed in `.gitignore` and are never staged or committed.
+
+---
+
+# Dependency Governance Policy
+
+All contributors and AI agents MUST follow these rules when adding, updating, or removing dependencies:
+
+1. **Standard Library & Existing Packages First:** Before adding any dependency, verify whether the Python/Node standard library or an already-installed package covers the need.
+2. **Justify New Dependencies:** Document why a new package is necessary (and avoid duplicate capabilities such as multiple PDF/Excel/charting libraries for the same format).
+3. **Separate Runtime and Dev Requirements:** Keep runtime dependencies in `backend/requirements.txt` and `frontend/package.json` (`dependencies`), and test/build/lint tools in `backend/requirements-dev.txt` and `devDependencies`. Never capture `pip freeze` environment artifacts (`pip`, `setuptools`, unused CLI tools) into `requirements.txt`.
+4. **License & Security Review:** Check license compatibility (prefer permissive licenses such as MIT, BSD, ISC, Apache-2.0; note LGPL/GPL implications) and run `npm audit` / `pip-audit` when modifying manifests.
+5. **Preserve Lockfiles & Verify:** Keep `frontend/package-lock.json` committed for reproducible builds, avoid unreviewed major-version bumps, and run backend (`pytest`) and frontend (`npm test`, `tsc`, `vite build`) regression checks after any dependency change.
