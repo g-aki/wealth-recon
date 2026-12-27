@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Architecture — Wealth Recon</title>
+  <meta name="description" content="Explore Wealth Recon's local-first architecture: FastAPI backend, 25-table PostgreSQL schema, isolated BasePlatformParser pipeline, and React + Vite frontend." />
+  <link rel="canonical" href="https://g-aki.github.io/wealth-recon/architecture.html" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+
+  <meta property="og:site_name" content="Wealth Recon" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Architecture — Wealth Recon" />
+  <meta property="og:description" content="Technical overview of Wealth Recon's two-step ingestion pipeline, PostgreSQL schema, audit engines, and React frontend." />
+  <meta property="og:url" content="https://g-aki.github.io/wealth-recon/architecture.html" />
+  <meta property="og:image" content="https://g-aki.github.io/wealth-recon/assets/images/og-preview.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="assets/images/favicon.svg" alt="Wealth Recon logo" width="32" height="32" />
+        <span>Wealth Recon</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-nav-toggle>☰</button>
+      <ul class="nav-links" data-nav-links>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html">Features</a></li>
+        <li><a href="architecture.html" aria-current="page">Architecture</a></li>
+        <li><a href="documentation.html">Docs</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a class="nav-cta" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repo</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="page-header">
+      <div class="container">
+        <h1>System Architecture</h1>
+        <p>How Wealth Recon isolates statement parsing, enforces SHA-256 idempotency in PostgreSQL, and runs cross-source financial audits locally.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">End-to-End Pipeline</p>
+          <h2>Three Decoupled Layers</h2>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>1. Pluggable Ingestion</h3>
+            <p>Each parser subclasses <code>BasePlatformParser</code> in <code>backend/app/parsers/</code>. Uploads stage to a temporary batch directory, return masked previews via <code>/upload/preview</code>, and commit only on user approval.</p>
+          </article>
+          <article class="card">
+            <h3>2. PostgreSQL Storage</h3>
+            <p><code>backend/schema.sql</code> defines 25 tables scoped by <code>user_id</code> and linked to <code>source_files</code> for SHA-256 deduplication, using <code>ThreadedConnectionPool</code> and <code>execute_batch</code>.</p>
+          </article>
+          <article class="card">
+            <h3>3. Audit &amp; React UI</h3>
+            <p>6 modular FastAPI <code>APIRouter</code> modules serve JSON to a lazy-loaded React 18 + Vite + Tailwind CSS + Recharts frontend running on <code>127.0.0.1:5173</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Backend Modules</p>
+          <h2>Core Engines &amp; Responsibilities</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Responsibility</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>app/ingest.py</code> &amp; <code>app/privacy.py</code></td>
+                <td>Staged preview/commit ingestion, SHA-256 deduplication, US lot snapshot replacement, and PII masking (PAN, UAN, Member ID, Bank A/C).</td>
+              </tr>
+              <tr>
+                <td><code>app/compare.py</code></td>
+                <td>Mutual fund RTA checks, Equity FIFO reconciliation, CDSL CAS Demat &amp; SoA cross-verification, timeline gap detection, and 365-day holding horizons.</td>
+              </tr>
+              <tr>
+                <td><code>app/analytics.py</code> &amp; <code>app/fx_rates.py</code></td>
+                <td>Newton-Raphson XIRR, Indian &amp; US FIFO capital gains, 3-way bank cashflow audit, EPF transfer/interest audits, and <em>O</em>(log <em>N</em>) binary-search SBI TT FX lookup.</td>
+              </tr>
+              <tr>
+                <td><code>app/epf/</code> &amp; <code>app/salary/</code></td>
+                <td>Rule-based EPF/EPS Form 31, 19, 10C, 10D &amp; Section 192A eligibility engine; payslip analytics, bank credit matching, RSU perquisite reconciliation, and anomaly insights.</td>
+              </tr>
+              <tr>
+                <td><code>app/balance_sheet.py</code>, <code>intelligence.py</code>, <code>planning.py</code>, <code>forecasting.py</code></td>
+                <td>Net worth &amp; historical wealth attribution, tax/rebalancing intelligence, goal planning, and Monte Carlo / deterministic forecasting.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Visual Workflow</p>
+          <h2>3-Way Cashflow &amp; Depository Cross-Verification</h2>
+        </div>
+        <figure class="showcase-figure">
+          <img src="assets/images/audit-reconciliation.svg" alt="Diagram of 3-Way Cashflow Audit linking Bank Statements, Broker Ledgers, and CDSL CAS Depository Holdings" width="920" height="460" />
+          <figcaption>Bank debits are matched against broker fund ledgers (+/- 3 days) or direct UPI MF/IPO orders, while reversed debits are pre-marked <code>SETTLED</code> to avoid distorting net outflow.</figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>Wealth Recon</h4>
+          <p>Open-source, local-first personal wealth consolidation and audit platform. MIT License.</p>
+        </div>
+        <div>
+          <h4>Documentation</h4>
+          <ul class="footer-links">
+            <li><a href="features.html">Feature Matrix</a></li>
+            <li><a href="architecture.html">System Architecture</a></li>
+            <li><a href="documentation.html">Installation &amp; CLI Guide</a></li>
+            <li><a href="privacy.html">Privacy &amp; Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/blob/main/docs/DATABASE.md" target="_blank" rel="noopener noreferrer">DATABASE.md</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Wealth Recon Contributors</span>
+        <span>Static documentation site — disconnected from local financial databases.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

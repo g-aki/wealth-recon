@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Features — Wealth Recon</title>
+  <meta name="description" content="Verified inventory of implemented, experimental, and planned features in Wealth Recon across Indian brokers, CDSL CAS, US stocks, banks, EPF, and salary analytics." />
+  <link rel="canonical" href="https://g-aki.github.io/wealth-recon/features.html" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+
+  <meta property="og:site_name" content="Wealth Recon" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Features — Wealth Recon" />
+  <meta property="og:description" content="Explore Wealth Recon's implemented audit engines, cross-source reconciliation, EPF eligibility calculator, and foreign stock analytics." />
+  <meta property="og:url" content="https://g-aki.github.io/wealth-recon/features.html" />
+  <meta property="og:image" content="https://g-aki.github.io/wealth-recon/assets/images/og-preview.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="assets/images/favicon.svg" alt="Wealth Recon logo" width="32" height="32" />
+        <span>Wealth Recon</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-nav-toggle>☰</button>
+      <ul class="nav-links" data-nav-links>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html" aria-current="page">Features</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
+        <li><a href="documentation.html">Docs</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a class="nav-cta" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repo</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="page-header">
+      <div class="container">
+        <h1>Verified Feature Inventory</h1>
+        <p>A transparent breakdown of what is implemented today in Wealth Recon, what is experimental, and what is planned on the roadmap.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Implemented Modules</p>
+          <h2>Production-Ready Local Audit &amp; Analytics</h2>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-meta"><h3>Indian Brokers Hub</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Unified view across <code>All Brokers</code>, <code>Groww</code>, <code>Paytm Money</code>, <code>Zerodha</code>, <code>CAMS</code>, and <code>CDSL CAS</code> with sub-tabs for Holdings, Yearly Purchases (Buy/Sell/Net), and FIFO Capital Gains (STCG/LTCG).</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><h3>Foreign Stocks &amp; SBI TT FX</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Tracks Charles Schwab Equity/ESPP lots and Fidelity RSU lots &amp; NetBenefits Dividend/NRA tax PDFs. Computes Unrealized &amp; FIFO Realized Capital Gains under India's 2-year ST/LT rule using historical SBI TT Buy rates.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><h3>3-Way Bank Cashflow Audit</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Matches HDFC, IDFC FIRST, and SBI transactions against broker fund ledgers (+/- 3 days), direct UPI MF/IPO orders, dividends, and reversed debits (<code>SETTLED</code>), plus a Bank × Financial Year coverage matrix.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><h3>EPF Consolidation &amp; Eligibility</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, verifies credited interest against EPFO's monthly opening-balance formula, and calculates Form 31, Form 19, Form 10C, Form 10D, and Section 192A tax.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><h3>Salary &amp; Payslip Analytics</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Parses multi-employer PDFs with masked PAN, UAN, Bank A/C, and Employee IDs; reconciles net pay against bank salary credits and RSU/ESPP perquisites against US stock lots.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><h3>Planning, Forecasting &amp; Data Quality</h3><span class="badge badge-implemented">Implemented</span></div>
+            <p>Includes personal Balance Sheet, Wealth History attribution, Financial Planning goals, Monte Carlo / deterministic forecasting, corporate actions tracking, and an automated data-quality scanner.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Status Distinction</p>
+          <h2>Experimental &amp; Planned Capabilities</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>Status</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Additional Employer Payslip Templates</strong></td>
+                <td><span class="badge badge-experimental">Experimental</span></td>
+                <td>Current salary parsers cover Flipkart, Microsoft India, and VMware India formats; generic/additional employer layouts are evolving via <code>parsers/salary/</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Automated Corporate Action Adjustments</strong></td>
+                <td><span class="badge badge-experimental">Experimental</span></td>
+                <td><code>corporate_actions.py</code> provides tracking and reconciliation; broader automated split/bonus adjustments across all brokers remain iterative.</td>
+              </tr>
+              <tr>
+                <td><strong>Community Broker &amp; Bank Parsers</strong></td>
+                <td><span class="badge badge-planned">Planned</span></td>
+                <td>Adding new <code>BasePlatformParser</code> implementations for additional Indian/US brokers and banks without modifying core ingestion logic.</td>
+              </tr>
+              <tr>
+                <td><strong>Extended Tax-Harvesting Simulations</strong></td>
+                <td><span class="badge badge-planned">Planned</span></td>
+                <td>Building on <code>intelligence.py</code> to support deeper multi-FY tax-loss harvesting and rebalancing what-if scenarios.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>Wealth Recon</h4>
+          <p>Open-source, local-first personal wealth consolidation and audit platform. MIT License.</p>
+        </div>
+        <div>
+          <h4>Documentation</h4>
+          <ul class="footer-links">
+            <li><a href="features.html">Feature Matrix</a></li>
+            <li><a href="architecture.html">System Architecture</a></li>
+            <li><a href="documentation.html">Installation &amp; CLI Guide</a></li>
+            <li><a href="privacy.html">Privacy &amp; Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Wealth Recon Contributors</span>
+        <span>Static documentation site — disconnected from local financial databases.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

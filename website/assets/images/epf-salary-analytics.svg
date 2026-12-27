@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" fill="none">
+  <rect width="920" height="460" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
+  <rect width="920" height="44" rx="16" fill="#0f172a" />
+  <rect y="28" width="920" height="16" fill="#0f172a" />
+  <text x="28" y="27" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">EPF Interest Audit &amp; Salary Payslip Analytics (Masked Synthetic Data)</text>
+
+  <!-- Left Card: EPF -->
+  <rect x="32" y="72" width="416" height="356" rx="12" fill="#ffffff" stroke="#e2e8f0" />
+  <text x="56" y="106" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">EPF Passbook &amp; Eligibility Engine</text>
+  <text x="56" y="130" fill="#64748b" font-family="system-ui, -apple-system, sans-serif" font-size="12">Masked UAN: XXXXXXXX1234 • Multi-Employer Merged</text>
+
+  <rect x="56" y="150" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="72" y="177" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Interest Audit (Monthly Opening Balance)</text>
+  <text x="366" y="177" fill="#16a34a" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">PASS</text>
+
+  <rect x="56" y="206" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="72" y="233" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Form 31 / Form 19 / Form 10C / Form 10D</text>
+  <text x="366" y="233" fill="#0284c7" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">READY</text>
+
+  <rect x="56" y="262" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="72" y="289" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Inter-Employer Transfer Audit</text>
+  <text x="366" y="289" fill="#16a34a" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">SYNCED</text>
+
+  <rect x="56" y="318" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="72" y="345" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Section 192A TDS &amp; 5-Yr Service Check</text>
+  <text x="366" y="345" fill="#0284c7" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">EXEMPT</text>
+
+  <!-- Right Card: Salary -->
+  <rect x="472" y="72" width="416" height="356" rx="12" fill="#ffffff" stroke="#e2e8f0" />
+  <text x="496" y="106" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">Salary &amp; Payslip Reconciliation</text>
+  <text x="496" y="130" fill="#64748b" font-family="system-ui, -apple-system, sans-serif" font-size="12">Masked PAN: XXXXX1234X • Bank A/C: XXXX5678</text>
+
+  <rect x="496" y="150" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="512" y="177" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Net Pay ↔ Bank Salary Credit Match</text>
+  <text x="804" y="177" fill="#16a34a" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">100%</text>
+
+  <rect x="496" y="206" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="512" y="233" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">RSU / ESPP Perquisite ↔ US Lots</text>
+  <text x="794" y="233" fill="#0284c7" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">LINKED</text>
+
+  <rect x="496" y="262" width="368" height="44" rx="8" fill="#f1f5f9" />
+  <text x="512" y="289" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Payroll Anomaly &amp; Tax Deduction Check</text>
+  <text x="796" y="289" fill="#0284c7" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">ACTIVE</text>
+
+  <rect x="496" y="318" width="368" height="44" rx="8" fill="#e0f2fe" />
+  <text x="512" y="345" fill="#0369a1" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">PII Masking via app/privacy.py</text>
+  <text x="786" y="345" fill="#0369a1" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700">ENFORCED</text>
+</svg>

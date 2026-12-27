@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wealth Recon — Local-First Personal Wealth Consolidation &amp; Audit Platform</title>
+  <meta name="description" content="Wealth Recon is an open-source, local-first personal wealth consolidation and audit platform that reconciles Indian brokers, CDSL CAS, CAMS, US stocks, banks, EPF, and payslips in PostgreSQL." />
+  <link rel="canonical" href="https://g-aki.github.io/wealth-recon/" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+
+  <!-- Open Graph -->
+  <meta property="og:site_name" content="Wealth Recon" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Wealth Recon — Local-First Personal Wealth Consolidation &amp; Audit" />
+  <meta property="og:description" content="Consolidate and audit Indian brokers, CDSL CAS, CAMS, Schwab/Fidelity US stocks, Indian banks, EPF passbooks, and salary payslips locally in PostgreSQL." />
+  <meta property="og:url" content="https://g-aki.github.io/wealth-recon/" />
+  <meta property="og:image" content="https://g-aki.github.io/wealth-recon/assets/images/og-preview.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="stylesheet" href="assets/css/style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Wealth Recon",
+    "operatingSystem": "macOS, Linux, Windows",
+    "applicationCategory": "FinanceApplication",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://g-aki.github.io/wealth-recon/",
+    "codeRepository": "https://github.com/g-aki/wealth-recon",
+    "description": "Local-first personal wealth consolidation and audit platform built with FastAPI, React, and PostgreSQL for reconciling Indian brokers, depositories, US equities, banks, EPF, and payslips."
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="assets/images/favicon.svg" alt="Wealth Recon logo" width="32" height="32" />
+        <span>Wealth Recon</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-nav-toggle>☰</button>
+      <ul class="nav-links" data-nav-links>
+        <li><a href="index.html" aria-current="page">Home</a></li>
+        <li><a href="features.html">Features</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
+        <li><a href="documentation.html">Docs</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a class="nav-cta" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repo</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- 1. Hero and project introduction -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="badge badge-hero">Open-Source • MIT License • 100% Local-First</span>
+          <h1>Consolidate &amp; Audit Your Wealth Without Leaving Your Machine</h1>
+          <p>Wealth Recon ingests raw statements from Indian brokers, depositories, US equity platforms, Indian banks, EPF passbooks, and payslips into your local PostgreSQL database—reconciling every unit, cashflow, and retirement transfer.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="documentation.html">Get Started Locally</a>
+            <a class="btn btn-secondary" href="features.html">Explore Features</a>
+            <a class="btn btn-secondary" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+          </div>
+        </div>
+        <div class="hero-visual">
+          <img src="assets/images/dashboard-overview.svg" alt="Wealth Recon unified overview dashboard showing synthetic INR, USD stock, and EPF balances" width="920" height="540" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Financial management problems being addressed -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">The Problem</p>
+          <h2>Fragmented Statements, Blind Trust &amp; Cloud Privacy Risks</h2>
+          <p>Tracking personal wealth across multiple Indian brokers, US equity accounts, bank statements, and EPF passbooks creates blind spots that spreadsheets and cloud aggregators rarely solve cleanly.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Siloed Financial Records</h3>
+            <p>Holdings live across Groww, Zerodha, Paytm Money, Charles Schwab, Fidelity, and EPFO—with different formats, currencies, and FY boundaries.</p>
+          </article>
+          <article class="card">
+            <h3>Unverified Broker &amp; Bank Flows</h3>
+            <p>Reconciling whether bank debits actually reached broker ledgers, MF folios, or reversed back as settled entries is tedious and error-prone by hand.</p>
+          </article>
+          <article class="card">
+            <h3>Sensitive Data Exposure</h3>
+            <p>Uploading raw payslips, PAN, UAN, or bank statements to third-party SaaS trackers means surrendering custody of your most sensitive financial records.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Wealth Recon solution -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">The Solution</p>
+          <h2>Independent Cross-Source Auditing in Local PostgreSQL</h2>
+          <p>Wealth Recon runs strictly on <code>127.0.0.1</code>, pairing pluggable statement parsers with a two-step review workflow and automated reconciliation engines.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>Two-Step Staged Ingestion</h3>
+            <p>Every upload goes through <strong>Parse &amp; Review → Inline Edit → Approve or Discard</strong> before committing to PostgreSQL, with SHA-256 deduplication and automatic US lot snapshot replacement.</p>
+          </article>
+          <article class="card">
+            <h3>Truth Across Independent Sources</h3>
+            <p>Broker holdings are cross-checked against CDSL CAS and CAMS RTA records, bank debits against broker fund ledgers, and EPF passbook interest against EPFO monthly opening-balance rules.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Core features -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Core Capabilities</p>
+          <h2>Built for Deep Auditability &amp; Multi-Asset Clarity</h2>
+          <p>Every feature below is verified against the repository's backend engines and React UI.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>Unified Wealth Overview</h3>
+            <p>Combines Indian INR holdings, Foreign USD equities (with historical SBI TT Buy FX conversion), and EPF corpus in one dashboard with Newton-Raphson XIRR.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>3-Way Bank Cashflow Audit</h3>
+            <p>Matches HDFC, IDFC FIRST, and SBI transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>CDSL CAS &amp; FIFO Capital Gains</h3>
+            <p>Cross-verifies Demat and SoA mutual funds against CDSL CAS and CAMS, and computes FY-wise STCG/LTCG using FIFO tradebooks.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>EPF Interest &amp; Eligibility Engine</h3>
+            <p>Merges multi-employer EPFO passbooks, audits credited interest, and computes Form 31, Form 19, Form 10C, Form 10D, and Section 192A tax eligibility.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>Salary &amp; RSU Reconciliation</h3>
+            <p>Parses payslips with masked PII, matches net pay to bank credits, links RSU/ESPP perquisites to US stock lots, and flags payroll anomalies.</p>
+          </article>
+          <article class="card">
+            <div class="card-meta"><span class="badge badge-implemented">Implemented</span></div>
+            <h3>Balance Sheet, Planning &amp; Forecasting</h3>
+            <p>Includes personal balance sheet tracking, historical wealth attribution, goal planning, Monte Carlo/deterministic forecasting, and data-quality scans.</p>
+          </article>
+        </div>
+        <p style="margin-top: 1.5rem;"><a class="btn btn-outline" href="features.html">See Full Feature Matrix (Implemented vs. Planned) →</a></p>
+      </div>
+    </section>
+
+    <!-- 5. Supported platforms and data sources -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Supported Sources</p>
+          <h2>Platforms &amp; Statement Formats</h2>
+          <p>Isolated <code>BasePlatformParser</code> implementations handle each broker, depository, bank, and payroll format.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Domain</th>
+                <th>Supported Platforms</th>
+                <th>Formats</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Indian Brokers</strong></td>
+                <td>Groww (MF, Stocks/ETF/Bonds, Fund Ledger), Paytm Money (MF, Demat, Tradebook, ATS, Ledger), Zerodha (Console Holdings, EQ Tradebook)</td>
+                <td><code>.xlsx</code>, <code>.pdf</code></td>
+              </tr>
+              <tr>
+                <td><strong>Depositories &amp; RTAs</strong></td>
+                <td>CDSL CAS (Demat + CAMS &amp; KFintech SoA MFs), CAMS (CAS PDF, Valuation &amp; Transaction)</td>
+                <td><code>.pdf</code> (encrypted supported), <code>.xls</code></td>
+              </tr>
+              <tr>
+                <td><strong>Foreign Brokers</strong></td>
+                <td>Charles Schwab (Equity &amp; ESPP Lots), Fidelity (RSU Lots &amp; NetBenefits Dividend/NRA Tax PDFs)</td>
+                <td><code>.csv</code>, <code>.pdf</code></td>
+              </tr>
+              <tr>
+                <td><strong>Indian Banks</strong></td>
+                <td>HDFC Bank, IDFC FIRST Bank, State Bank of India (SBI)</td>
+                <td><code>.csv</code>, <code>.tsv</code>, <code>.txt</code>, <code>.xls</code>, <code>.xlsx</code></td>
+              </tr>
+              <tr>
+                <td><strong>Retirement &amp; Salary</strong></td>
+                <td>EPFO Member Passbooks (Annual &amp; Consolidated), Multi-employer Payslips (Flipkart, Microsoft India, VMware India)</td>
+                <td><code>.pdf</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Application screenshots -->
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Interface Previews</p>
+          <h2>Clean, Tabular Analytics (Synthetic Demo Data)</h2>
+          <p>All UI previews below use 100% synthetic placeholder figures and masked identifiers.</p>
+        </div>
+        <div class="grid-2">
+          <figure class="showcase-figure">
+            <img src="assets/images/audit-reconciliation.svg" alt="Synthetic preview of 3-Way Cashflow Audit and Missing Statement Timeline Gap Matrix" width="920" height="460" />
+            <figcaption><strong>3-Way Cashflow &amp; Depository Audit:</strong> Reconciles bank debits, broker fund ledgers, and CDSL CAS holdings while flagging missing statement quarters.</figcaption>
+          </figure>
+          <figure class="showcase-figure">
+            <img src="assets/images/epf-salary-analytics.svg" alt="Synthetic preview of EPF Interest Audit and Salary Payslip Reconciliation with masked PII" width="920" height="460" />
+            <figcaption><strong>EPF &amp; Salary Analytics:</strong> Audits EPFO monthly interest, evaluates Form 31/19/10C/10D eligibility, and masks PAN, UAN, and bank account numbers.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Technology architecture -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Architecture</p>
+          <h2>FastAPI, React &amp; 25-Table PostgreSQL Schema</h2>
+          <p>Clean separation between isolated statement parsers, audit/analytics engines, and a lazy-loaded TypeScript frontend.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Python &amp; FastAPI Backend</h3>
+            <p>6 modular <code>APIRouter</code> groups, <code>ThreadedConnectionPool</code>, <code>pdfplumber</code>, <code>openpyxl</code>, <code>xlrd</code>, and binary-search SBI TT FX lookup.</p>
+          </article>
+          <article class="card">
+            <h3>PostgreSQL Storage</h3>
+            <p>25 tables scoped by <code>user_id</code> and linked to <code>source_files</code> for SHA-256 idempotent ingestion and clean re-syncing.</p>
+          </article>
+          <article class="card">
+            <h3>React + Vite + Tailwind UI</h3>
+            <p>Code-split pages, Light/Dark theme toggle, Recharts visualizations, pagination (<code>10–250</code> rows), and RFC-4180 CSV export.</p>
+          </article>
+        </div>
+        <p style="margin-top: 1.5rem;"><a class="btn btn-outline" href="architecture.html">Explore System Architecture →</a></p>
+      </div>
+    </section>
+
+    <!-- 8. Privacy and local-first approach -->
+    <section class="section">
+      <div class="container">
+        <div class="grid-2" style="align-items: center;">
+          <div>
+            <p class="section-eyebrow">Privacy by Design</p>
+            <h2>Your Financial Data Never Leaves Your Computer</h2>
+            <p>Wealth Recon is built strictly as a single-machine local application bound to <code>127.0.0.1</code>. There are no cloud accounts, no telemetry, and no external API uploads of your statements.</p>
+            <p style="margin-top: 1rem;">Sensitive fields—including PAN, UAN, EPF Member ID, Employee ID, and Bank Account numbers—are masked via <code>app/privacy.py</code> before API responses reach the browser.</p>
+            <p style="margin-top: 1.25rem;"><a class="btn btn-outline" href="privacy.html">Read Privacy &amp; Security Model →</a></p>
+          </div>
+          <div class="callout">
+            <strong>Strict Local-First Guarantees</strong>
+            <ul>
+              <li>Local PostgreSQL database (<code>wealth_recon_db</code>) only.</li>
+              <li>Zero external LLM or SaaS data transmission.</li>
+              <li>PII masking enforced at the backend serialization layer.</li>
+              <li><code>data/</code>, <code>private_docs/</code>, and <code>*.db</code> excluded via <code>.gitignore</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. Getting started & 10. GitHub repository -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Quick Start</p>
+          <h2>Run Wealth Recon Locally in Minutes</h2>
+          <p>Requires Python 3.9+, Node.js 18+, and PostgreSQL 16+.</p>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. Database &amp; Backend</h3>
+            <pre><code>createdb wealth_recon_db
+psql -d wealth_recon_db -f backend/schema.sql
+cd backend && python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000</code></pre>
+          </div>
+          <div class="card">
+            <h3>2. Frontend &amp; Contribution</h3>
+            <pre><code>cd frontend && npm install
+npm run dev -- --host 127.0.0.1 --port 5173</code></pre>
+            <p style="margin-top: 1rem;">Open <code>http://127.0.0.1:5173</code> to create a local profile and upload statements. Want to add a parser or report an issue?</p>
+            <p style="margin-top: 0.85rem;"><a class="btn btn-primary" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>Wealth Recon</h4>
+          <p>Open-source, local-first personal wealth consolidation and audit platform. Released under the MIT License.</p>
+        </div>
+        <div>
+          <h4>Documentation</h4>
+          <ul class="footer-links">
+            <li><a href="features.html">Feature Matrix</a></li>
+            <li><a href="architecture.html">System Architecture</a></li>
+            <li><a href="documentation.html">Installation &amp; CLI Guide</a></li>
+            <li><a href="privacy.html">Privacy &amp; Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/issues" target="_blank" rel="noopener noreferrer">Issue Tracker</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Wealth Recon Contributors</span>
+        <span>Static documentation site — disconnected from local financial databases.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

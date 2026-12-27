@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" fill="none">
+  <rect width="920" height="460" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
+  <rect width="920" height="44" rx="16" fill="#0f172a" />
+  <rect y="28" width="920" height="16" fill="#0f172a" />
+  <text x="28" y="27" fill="#e2e8f0" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">3-Way Cashflow &amp; Depository Audit Engine (Synthetic Workflow)</text>
+
+  <!-- Step 1 -->
+  <rect x="36" y="84" width="244" height="156" rx="12" fill="#ffffff" stroke="#0284c7" stroke-width="2" />
+  <text x="56" y="114" fill="#0284c7" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700">LEG 1: BANK STATEMENTS</text>
+  <text x="56" y="140" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">HDFC • IDFC • SBI</text>
+  <text x="56" y="168" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Pre-pass reversal detection</text>
+  <text x="56" y="190" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Marks reversed debits SETTLED</text>
+  <text x="56" y="212" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Bank × FY coverage matrix</text>
+
+  <path d="M286 162 L332 162" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="4 4" />
+  <polygon points="332,156 344,162 332,168" fill="#0284c7" />
+
+  <!-- Step 2 -->
+  <rect x="344" y="84" width="244" height="156" rx="12" fill="#ffffff" stroke="#0f172a" stroke-width="2" />
+  <text x="364" y="114" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700">LEG 2: BROKER LEDGERS</text>
+  <text x="364" y="140" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">Fund Ledgers &amp; UPI</text>
+  <text x="364" y="168" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• +/- 3-day deposit matching</text>
+  <text x="364" y="190" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Direct UPI MF / IPO fallback</text>
+  <text x="364" y="212" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Dividend &amp; payout tracking</text>
+
+  <path d="M594 162 L640 162" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="4 4" />
+  <polygon points="640,156 652,162 640,168" fill="#0284c7" />
+
+  <!-- Step 3 -->
+  <rect x="652" y="84" width="232" height="156" rx="12" fill="#ffffff" stroke="#16a34a" stroke-width="2" />
+  <text x="672" y="114" fill="#16a34a" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700">LEG 3: DEPOSITORY AUDIT</text>
+  <text x="672" y="140" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">CDSL CAS &amp; CAMS</text>
+  <text x="672" y="168" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• Demat ISIN cross-check</text>
+  <text x="672" y="190" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• SoA folio deduplication</text>
+  <text x="672" y="212" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="12">• FIFO tradebook verification</text>
+
+  <!-- Bottom Timeline Gap Matrix -->
+  <rect x="36" y="272" width="848" height="156" rx="12" fill="#ffffff" stroke="#e2e8f0" />
+  <text x="56" y="302" fill="#0f172a" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700">Missing Statement Timeline &amp; Gap Detection (Example)</text>
+  <rect x="56" y="324" width="120" height="32" rx="6" fill="#f1f5f9" />
+  <text x="116" y="344" text-anchor="middle" fill="#334155" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600">Bank A (Demo)</text>
+  <rect x="190" y="324" width="130" height="32" rx="6" fill="#dcfce7" />
+  <text x="255" y="344" text-anchor="middle" fill="#166534" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">FY 2023-24: OK</text>
+  <rect x="334" y="324" width="130" height="32" rx="6" fill="#dcfce7" />
+  <text x="399" y="344" text-anchor="middle" fill="#166534" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">FY 2024-25: OK</text>
+  <rect x="478" y="324" width="130" height="32" rx="6" fill="#fef3c7" />
+  <text x="543" y="344" text-anchor="middle" fill="#92400e" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">Q3 Gap Flagged</text>
+
+  <rect x="56" y="370" width="120" height="32" rx="6" fill="#f1f5f9" />
+  <text x="116" y="390" text-anchor="middle" fill="#334155" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600">Broker B (Demo)</text>
+  <rect x="190" y="370" width="130" height="32" rx="6" fill="#dcfce7" />
+  <text x="255" y="390" text-anchor="middle" fill="#166534" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">CDSL Matched</text>
+  <rect x="334" y="370" width="130" height="32" rx="6" fill="#dcfce7" />
+  <text x="399" y="390" text-anchor="middle" fill="#166534" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">FIFO Matched</text>
+  <rect x="478" y="370" width="130" height="32" rx="6" fill="#e0f2fe" />
+  <text x="543" y="390" text-anchor="middle" fill="#0369a1" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600">XIRR: 14.2%</text>
+</svg>

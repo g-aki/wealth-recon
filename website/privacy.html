@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy &amp; Security — Wealth Recon</title>
+  <meta name="description" content="Learn how Wealth Recon protects personal financial data: 127.0.0.1 local-only binding, PostgreSQL storage, PII masking via app/privacy.py, and strict Git hygiene." />
+  <link rel="canonical" href="https://g-aki.github.io/wealth-recon/privacy.html" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+
+  <meta property="og:site_name" content="Wealth Recon" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Privacy &amp; Security — Wealth Recon" />
+  <meta property="og:description" content="Local-first privacy model, PII masking, and single-machine security practices in Wealth Recon." />
+  <meta property="og:url" content="https://g-aki.github.io/wealth-recon/privacy.html" />
+  <meta property="og:image" content="https://g-aki.github.io/wealth-recon/assets/images/og-preview.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="assets/images/favicon.svg" alt="Wealth Recon logo" width="32" height="32" />
+        <span>Wealth Recon</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-nav-toggle>☰</button>
+      <ul class="nav-links" data-nav-links>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html">Features</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
+        <li><a href="documentation.html">Docs</a></li>
+        <li><a href="privacy.html" aria-current="page">Privacy</a></li>
+        <li><a class="nav-cta" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repo</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="page-header">
+      <div class="container">
+        <h1>Privacy &amp; Local-First Security</h1>
+        <p>Wealth Recon is engineered so your raw statements, tax records, and account identifiers never leave your own machine.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="grid-2">
+          <article class="card">
+            <h3>Localhost-Only Execution</h3>
+            <p>Both the FastAPI backend (<code>127.0.0.1:8000</code>) and React frontend (<code>127.0.0.1:5173</code>) are designed for single-machine local execution without user authentication. Do not expose these ports to untrusted networks.</p>
+          </article>
+          <article class="card">
+            <h3>Automatic PII Masking</h3>
+            <p><code>backend/app/privacy.py</code> masks sensitive identifiers—including PAN, UAN, EPF Member IDs, Employee IDs, and Bank Account numbers—before returning previews or analytics to the UI.</p>
+          </article>
+          <article class="card">
+            <h3>Synthetic-Only Testing &amp; Docs</h3>
+            <p>All unit tests under <code>backend/tests/</code> and <code>frontend/</code> use synthetic, anonymized placeholder fixtures. Personal folders (<code>data/</code>, <code>private_docs/</code>, <code>*.db</code>) are excluded via <code>.gitignore</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Zero Telemetry or Cloud Sync</h3>
+            <p>Wealth Recon does not phone home, collect analytics, or send uploaded PDFs/CSVs to external AI or cloud servers. This public website is 100% static and disconnected from the application.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>Wealth Recon</h4>
+          <p>Open-source, local-first personal wealth consolidation and audit platform. MIT License.</p>
+        </div>
+        <div>
+          <h4>Documentation</h4>
+          <ul class="footer-links">
+            <li><a href="features.html">Feature Matrix</a></li>
+            <li><a href="architecture.html">System Architecture</a></li>
+            <li><a href="documentation.html">Installation &amp; CLI Guide</a></li>
+            <li><a href="privacy.html">Privacy &amp; Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/blob/main/GEMINI.md" target="_blank" rel="noopener noreferrer">Privacy Rules (GEMINI.md)</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Wealth Recon Contributors</span>
+        <span>Static documentation site — disconnected from local financial databases.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://g-aki.github.io/wealth-recon/sitemap.xml

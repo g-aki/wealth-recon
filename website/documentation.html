@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Documentation — Wealth Recon</title>
+  <meta name="description" content="Installation, local PostgreSQL setup, backend/frontend startup, and pytest/Vitest test instructions for Wealth Recon." />
+  <link rel="canonical" href="https://g-aki.github.io/wealth-recon/documentation.html" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+
+  <meta property="og:site_name" content="Wealth Recon" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Documentation — Wealth Recon" />
+  <meta property="og:description" content="Step-by-step local installation, database setup, and test suite instructions for Wealth Recon." />
+  <meta property="og:url" content="https://g-aki.github.io/wealth-recon/documentation.html" />
+  <meta property="og:image" content="https://g-aki.github.io/wealth-recon/assets/images/og-preview.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="assets/images/favicon.svg" alt="Wealth Recon logo" width="32" height="32" />
+        <span>Wealth Recon</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" data-nav-toggle>☰</button>
+      <ul class="nav-links" data-nav-links>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="features.html">Features</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
+        <li><a href="documentation.html" aria-current="page">Docs</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a class="nav-cta" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repo</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="page-header">
+      <div class="container">
+        <h1>Local Setup &amp; Documentation</h1>
+        <p>Everything you need to clone, initialize PostgreSQL, run the local servers, and execute the test suite.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Prerequisites</p>
+          <h2>System Requirements</h2>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Python 3.9+</h3>
+            <p>Powers the FastAPI server, statement parsers (<code>pdfplumber</code>, <code>openpyxl</code>, <code>xlrd</code>), and audit engines.</p>
+          </article>
+          <article class="card">
+            <h3>Node.js 18+</h3>
+            <p>Runs the Vite development server, TypeScript compiler, Vitest suite, and React 18 production build.</p>
+          </article>
+          <article class="card">
+            <h3>PostgreSQL 16+</h3>
+            <p>Stores all 25 tables locally in <code>wealth_recon_db</code> with strict per-user isolation.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Step-by-Step</p>
+          <h2>Installation &amp; Running Locally</h2>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>1. Clone &amp; Initialize PostgreSQL</h3>
+            <pre><code>git clone https://github.com/g-aki/wealth-recon.git
+cd wealth-recon
+createdb wealth_recon_db
+psql -d wealth_recon_db -f backend/schema.sql</code></pre>
+          </article>
+          <article class="card">
+            <h3>2. Start FastAPI Backend</h3>
+            <pre><code>cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --host 127.0.0.1 --port 8000</code></pre>
+          </article>
+          <article class="card">
+            <h3>3. Start React Frontend</h3>
+            <pre><code>cd frontend
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173</code></pre>
+            <p style="margin-top: 0.75rem;">Alternatively, run <code>./start.sh</code> from the repository root to launch both services together.</p>
+          </article>
+          <article class="card">
+            <h3>4. Run Regression Tests</h3>
+            <pre><code># Backend tests
+backend/.venv/bin/pip install -r backend/requirements-dev.txt
+backend/.venv/bin/pytest backend/tests/ -v
+
+# Frontend tests &amp; build check
+cd frontend &amp;&amp; npm test &amp;&amp; npm run build</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Reference Docs</p>
+          <h2>Repository Technical Guides</h2>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Architecture Guide</h3>
+            <p>System, ER, and 3-way audit flow diagrams in <code>docs/ARCHITECTURE.md</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Database Reference</h3>
+            <p>Complete 25-table PostgreSQL schema, constraints, and indexes in <code>docs/DATABASE.md</code>.</p>
+          </article>
+          <article class="card">
+            <h3>REST API Reference</h3>
+            <p>Full endpoint documentation for all 6 FastAPI routers in <code>docs/API.md</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h4>Wealth Recon</h4>
+          <p>Open-source, local-first personal wealth consolidation and audit platform. MIT License.</p>
+        </div>
+        <div>
+          <h4>Documentation</h4>
+          <ul class="footer-links">
+            <li><a href="features.html">Feature Matrix</a></li>
+            <li><a href="architecture.html">System Architecture</a></li>
+            <li><a href="documentation.html">Installation &amp; CLI Guide</a></li>
+            <li><a href="privacy.html">Privacy &amp; Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/g-aki/wealth-recon/blob/main/docs/API.md" target="_blank" rel="noopener noreferrer">API.md</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Wealth Recon Contributors</span>
+        <span>Static documentation site — disconnected from local financial databases.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>
