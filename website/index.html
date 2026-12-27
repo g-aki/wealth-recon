@@ -58,11 +58,12 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <span class="badge badge-hero">Open-Source • MIT License • 100% Local-First</span>
+          <span class="badge badge-hero">Open-Source • MIT License • Local-First</span>
           <h1>Consolidate &amp; Audit Your Wealth Without Leaving Your Machine</h1>
           <p>Wealth Recon ingests raw statements from Indian brokers, depositories, US equity platforms, Indian banks, EPF passbooks, and payslips into your local PostgreSQL database—reconciling every unit, cashflow, and retirement transfer.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="documentation.html">Get Started Locally</a>
+            <a class="btn btn-primary" href="documentation.html">Install Locally</a>
+            <a class="btn btn-secondary" href="documentation.html#demo-walkthrough">Synthetic Demo</a>
             <a class="btn btn-secondary" href="features.html">Explore Features</a>
             <a class="btn btn-secondary" href="https://github.com/g-aki/wealth-recon" target="_blank" rel="noopener noreferrer">View on GitHub</a>
           </div>
@@ -159,7 +160,10 @@
             <p>Includes personal balance sheet tracking, historical wealth attribution, goal planning, Monte Carlo/deterministic forecasting, and data-quality scans.</p>
           </article>
         </div>
-        <p style="margin-top: 1.5rem;"><a class="btn btn-outline" href="features.html">See Full Feature Matrix (Implemented vs. Planned) →</a></p>
+        <p style="margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: 0.75rem;">
+          <a class="btn btn-outline" href="features.html">See Full Feature Matrix (Implemented vs. Planned) →</a>
+          <a class="btn btn-outline" href="features.html#limitations">Review Known Limitations →</a>
+        </p>
       </div>
     </section>
 
@@ -265,18 +269,17 @@
         <div class="grid-2" style="align-items: center;">
           <div>
             <p class="section-eyebrow">Privacy by Design</p>
-            <h2>Your Financial Data Never Leaves Your Computer</h2>
-            <p>Wealth Recon is built strictly as a single-machine local application bound to <code>127.0.0.1</code>. There are no cloud accounts, no telemetry, and no external API uploads of your statements.</p>
-            <p style="margin-top: 1rem;">Sensitive fields—including PAN, UAN, EPF Member ID, Employee ID, and Bank Account numbers—are masked via <code>app/privacy.py</code> before API responses reach the browser.</p>
+            <h2>Local-First Execution on <code>127.0.0.1</code></h2>
+            <p>Wealth Recon runs as a single-machine local application bound to <code>127.0.0.1</code>. There are no cloud accounts, no telemetry, and no outbound API uploads of your statements.</p>
+            <p style="margin-top: 1rem;">Sensitive fields—including PAN, UAN, EPF Member ID, Employee ID, and Bank Account numbers—are masked via <code>app/privacy.py</code> before API responses reach the browser. Because localhost-only deployment does not add network authentication or encrypted storage automatically, keep it off untrusted networks and use OS disk encryption.</p>
             <p style="margin-top: 1.25rem;"><a class="btn btn-outline" href="privacy.html">Read Privacy &amp; Security Model →</a></p>
           </div>
           <div class="callout">
-            <strong>Strict Local-First Guarantees</strong>
+            <strong>Local App vs. Static Website</strong>
             <ul>
-              <li>Local PostgreSQL database (<code>wealth_recon_db</code>) only.</li>
-              <li>Zero external LLM or SaaS data transmission.</li>
-              <li>PII masking enforced at the backend serialization layer.</li>
-              <li><code>data/</code>, <code>private_docs/</code>, and <code>*.db</code> excluded via <code>.gitignore</code>.</li>
+              <li><strong>Local App (<code>127.0.0.1</code>):</strong> Stores data in local PostgreSQL (<code>wealth_recon_db</code>) and <code>data/users/</code> with zero outbound network calls.</li>
+              <li><strong>GitHub Pages Site (<code>g-aki.github.io/wealth-recon</code>):</strong> Static HTML/CSS/JS documentation only—completely disconnected from your machine.</li>
+              <li><strong>PII &amp; Git Hygiene:</strong> Masking enforced in <code>app/privacy.py</code>; <code>data/</code>, <code>private_docs/</code>, and <code>*.db</code> excluded via <code>.gitignore</code>.</li>
             </ul>
           </div>
         </div>

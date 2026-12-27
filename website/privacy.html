@@ -17,6 +17,15 @@
   <meta name="twitter:card" content="summary_large_image" />
 
   <link rel="stylesheet" href="assets/css/style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Privacy & Security — Wealth Recon",
+    "url": "https://g-aki.github.io/wealth-recon/privacy.html",
+    "description": "Data storage, temporary upload staging, PII masking, zero-telemetry architecture, and localhost security boundaries in Wealth Recon."
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -49,23 +58,50 @@
 
     <section class="section">
       <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Data Lifecycle</p>
+          <h2>Where Data Lives &amp; How Uploads Are Handled</h2>
+        </div>
         <div class="grid-2">
           <article class="card">
-            <h3>Localhost-Only Execution</h3>
-            <p>Both the FastAPI backend (<code>127.0.0.1:8000</code>) and React frontend (<code>127.0.0.1:5173</code>) are designed for single-machine local execution without user authentication. Do not expose these ports to untrusted networks.</p>
+            <h3>Document &amp; Database Storage</h3>
+            <p>Committed statements are stored locally under <code>data/users/&lt;slug&gt;/&lt;platform&gt;/</code> and parsed records are written to your local PostgreSQL database (<code>wealth_recon_db</code>). Personal folders (<code>data/</code>, <code>private_docs/</code>, <code>*.db</code>) are excluded via <code>.gitignore</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Temporary Upload Staging</h3>
+            <p>During <code>POST /api/users/{user_id}/upload/preview</code>, files are staged in <code>data/users/&lt;slug&gt;/_staging/&lt;batch_id&gt;/</code>. On <code>/upload/commit</code>, approved files are moved to their platform folder and the staging directory is removed; on parse failure or <code>DELETE /upload/preview/{batch_id}</code>, staged files are deleted immediately.</p>
           </article>
           <article class="card">
             <h3>Automatic PII Masking</h3>
-            <p><code>backend/app/privacy.py</code> masks sensitive identifiers—including PAN, UAN, EPF Member IDs, Employee IDs, and Bank Account numbers—before returning previews or analytics to the UI.</p>
+            <p><code>backend/app/privacy.py</code> (<code>mask_pan</code>, <code>mask_identifier</code>, <code>mask_epf_entries_for_output</code>) masks PAN, UAN, EPF Member IDs, Bank Account numbers, and Employee IDs—preserving only trailing characters—before returning preview or analytics payloads to the UI.</p>
           </article>
           <article class="card">
-            <h3>Synthetic-Only Testing &amp; Docs</h3>
-            <p>All unit tests under <code>backend/tests/</code> and <code>frontend/</code> use synthetic, anonymized placeholder fixtures. Personal folders (<code>data/</code>, <code>private_docs/</code>, <code>*.db</code>) are excluded via <code>.gitignore</code>.</p>
+            <h3>Zero External Connections &amp; Telemetry</h3>
+            <p>Neither the FastAPI backend nor the React frontend makes outbound HTTP/API calls, phones home, or collects telemetry. Only static reference URLs (e.g., EPFO/PIB/Income Tax documentation links) exist as metadata strings in <code>backend/app/epf/</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Security Boundaries</p>
+          <h2>What Localhost Deployment Does &amp; Does Not Provide</h2>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>No Built-In Encryption at Rest</h3>
+            <p>Wealth Recon does not encrypt PostgreSQL tables or archived files in <code>data/users/</code> at the application layer. Protect your machine with OS full-disk encryption (macOS FileVault, Windows BitLocker, or Linux LUKS) and restrictive filesystem permissions.</p>
           </article>
           <article class="card">
-            <h3>Zero Telemetry or Cloud Sync</h3>
-            <p>Wealth Recon does not phone home, collect analytics, or send uploaded PDFs/CSVs to external AI or cloud servers. This public website is 100% static and disconnected from the application.</p>
+            <h3>Do Not Expose to Untrusted Networks</h3>
+            <p>Binding to <code>127.0.0.1:8000</code> and <code>127.0.0.1:5173</code> does <strong>not</strong> provide user authentication, password login, or TLS encryption automatically. Never bind these ports to <code>0.0.0.0</code> or expose them on public or untrusted LANs.</p>
           </article>
+        </div>
+        <div class="callout callout-warning" style="margin-top: 1.5rem;">
+          <strong>Public Website vs. Local Application</strong>
+          <span>This website (<code>https://g-aki.github.io/wealth-recon/</code>) is a 100% static documentation site hosted on GitHub Pages. It has no backend, sets no tracking cookies, and never connects to your local <code>127.0.0.1</code> Wealth Recon server or PostgreSQL database.</span>
         </div>
       </div>
     </section>

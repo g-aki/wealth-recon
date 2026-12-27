@@ -488,6 +488,65 @@ pre code {
   margin-bottom: 0.25rem;
 }
 
+.callout-warning {
+  background: var(--warning-bg);
+  border-left-color: var(--warning);
+}
+
+.workflow-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.workflow-step {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.15rem;
+  box-shadow: var(--shadow);
+}
+
+.workflow-step-num {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--blue-dark);
+  margin-bottom: 0.35rem;
+}
+
+.workflow-step h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+  color: var(--navy);
+}
+
+.workflow-step p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.card ul,
+.callout ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--text-muted);
+  font-size: 0.94rem;
+}
+
+.card li,
+.callout li {
+  margin-bottom: 0.35rem;
+}
+
+.callout ul {
+  color: var(--navy);
+}
+
 /* Footer */
 .site-footer {
   background: var(--navy);

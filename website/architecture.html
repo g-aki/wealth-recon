@@ -17,6 +17,15 @@
   <meta name="twitter:card" content="summary_large_image" />
 
   <link rel="stylesheet" href="assets/css/style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Architecture — Wealth Recon",
+    "url": "https://g-aki.github.io/wealth-recon/architecture.html",
+    "description": "Technical overview of Wealth Recon's local-first architecture, document ingestion workflow, PostgreSQL schema, and audit engines."
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -50,6 +59,16 @@
     <section class="section">
       <div class="container">
         <div class="section-header">
+          <p class="section-eyebrow">System Diagram</p>
+          <h2>Local-First Component Architecture</h2>
+          <p>All components execute on <code>127.0.0.1</code> within your machine boundary with zero external API calls.</p>
+        </div>
+        <figure class="showcase-figure" style="margin-bottom: 2.5rem;">
+          <img src="assets/images/architecture-diagram.svg" alt="Wealth Recon system architecture diagram showing React UI on 127.0.0.1:5173, FastAPI backend on 127.0.0.1:8000, parsers and audit engines, local file storage, and PostgreSQL wealth_recon_db" width="960" height="440" />
+          <figcaption><strong>Single-Machine Architecture:</strong> React communicates only with FastAPI on <code>127.0.0.1:8000</code>, which routes statements through isolated parsers into PostgreSQL and <code>data/users/</code>.</figcaption>
+        </figure>
+
+        <div class="section-header">
           <p class="section-eyebrow">End-to-End Pipeline</p>
           <h2>Three Decoupled Layers</h2>
         </div>
@@ -65,6 +84,43 @@
           <article class="card">
             <h3>3. Audit &amp; React UI</h3>
             <p>6 modular FastAPI <code>APIRouter</code> modules serve JSON to a lazy-loaded React 18 + Vite + Tailwind CSS + Recharts frontend running on <code>127.0.0.1:5173</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="ingestion-workflow">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Ingestion Workflow</p>
+          <h2>End-to-End Document Ingestion Lifecycle</h2>
+          <p>No statement is written to PostgreSQL until you inspect and approve the parsed preview.</p>
+        </div>
+        <div class="workflow-steps">
+          <article class="workflow-step">
+            <span class="workflow-step-num">Step 1</span>
+            <h3>Stage Upload</h3>
+            <p>Files sent to <code>POST /api/users/{id}/upload/preview</code> are written to <code>data/users/&lt;slug&gt;/_staging/&lt;batch_id&gt;/</code>.</p>
+          </article>
+          <article class="workflow-step">
+            <span class="workflow-step-num">Step 2</span>
+            <h3>Parse &amp; Mask PII</h3>
+            <p><code>BasePlatformParser</code> extracts holdings, trades, or bank rows while <code>app/privacy.py</code> masks PAN, UAN, Member ID, and Bank A/C numbers.</p>
+          </article>
+          <article class="workflow-step">
+            <span class="workflow-step-num">Step 3</span>
+            <h3>Inline Review</h3>
+            <p>Inspect parsed rows in the React UI, resolve any <code>UNKNOWN_SYMBOL</code> ticker prompts, or discard via <code>DELETE /upload/preview/{batch_id}</code>.</p>
+          </article>
+          <article class="workflow-step">
+            <span class="workflow-step-num">Step 4</span>
+            <h3>Commit &amp; Deduplicate</h3>
+            <p><code>POST /upload/commit</code> moves files to <code>data/users/&lt;slug&gt;/&lt;platform&gt;/</code>, records SHA-256 in <code>source_files</code>, and deletes <code>_staging</code>.</p>
+          </article>
+          <article class="workflow-step">
+            <span class="workflow-step-num">Step 5</span>
+            <h3>Cross-Audit</h3>
+            <p>Re-runs reconciliation across CDSL CAS, CAMS, broker ledgers, bank cashflows, EPF passbooks, and salary credits.</p>
           </article>
         </div>
       </div>

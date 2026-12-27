@@ -17,6 +17,15 @@
   <meta name="twitter:card" content="summary_large_image" />
 
   <link rel="stylesheet" href="assets/css/style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Features — Wealth Recon",
+    "url": "https://g-aki.github.io/wealth-recon/features.html",
+    "description": "Verified inventory of implemented, experimental, and planned features in Wealth Recon, plus known limitations."
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -51,7 +60,7 @@
       <div class="container">
         <div class="section-header">
           <p class="section-eyebrow">Implemented Modules</p>
-          <h2>Production-Ready Local Audit &amp; Analytics</h2>
+          <h2>Implemented Features &amp; Current Capabilities</h2>
         </div>
         <div class="grid-2">
           <article class="card">
@@ -120,6 +129,34 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="limitations">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Transparency</p>
+          <h2>Known Limitations</h2>
+          <p>Current operational boundaries verified against the repository source code.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <h3>No Built-In Authentication or Encryption at Rest</h3>
+            <p>User profiles in PostgreSQL are local workspaces without password login, session tokens, or TLS. Data in <code>wealth_recon_db</code> and <code>data/users/</code> is not encrypted by the application—rely on OS full-disk encryption (FileVault, BitLocker, LUKS) and keep services bound to <code>127.0.0.1</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Format-Specific Statement Parsers</h3>
+            <p>Parsers target specific broker, bank, depository, and employer payslip layouts (currently Flipkart, Microsoft India, and VMware India). Upstream format changes or new employers require updating or adding a <code>BasePlatformParser</code>.</p>
+          </article>
+          <article class="card">
+            <h3>No Live Market Price or Live FX Feed</h3>
+            <p>Foreign equity INR conversions use seeded historical SBI TT Buy rates in <code>backend/app/fx_rates.py</code> rather than live API polling. Portfolio valuations reflect prices from your latest ingested statements or recorded entries.</p>
+          </article>
+          <article class="card">
+            <h3>Iterative Corporate Actions &amp; Analytics</h3>
+            <p>Split/bonus tracking in <code>corporate_actions.py</code> and generic payslip layouts are experimental and may require manual review during the staged <code>/upload/preview</code> step before committing.</p>
+          </article>
         </div>
       </div>
     </section>

@@ -17,6 +17,15 @@
   <meta name="twitter:card" content="summary_large_image" />
 
   <link rel="stylesheet" href="assets/css/style.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Wealth Recon Local Setup & Documentation",
+    "url": "https://g-aki.github.io/wealth-recon/documentation.html",
+    "description": "Cross-platform installation for macOS, Windows, and Linux, PostgreSQL setup, environment variables, synthetic demo walkthrough, troubleshooting, and regression testing."
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -74,40 +83,174 @@
       <div class="container">
         <div class="section-header">
           <p class="section-eyebrow">Step-by-Step</p>
-          <h2>Installation &amp; Running Locally</h2>
+          <h2>Cross-Platform Installation &amp; Database Setup</h2>
+          <p>All commands below are verified against the repository's <code>backend/</code>, <code>frontend/</code>, and <code>start.sh</code> scripts.</p>
+        </div>
+
+        <div class="grid-3" style="margin-bottom: 1.5rem;">
+          <article class="card">
+            <h3>macOS Setup</h3>
+            <pre><code>brew install postgresql@16 python node
+brew services start postgresql@16
+createdb wealth_recon_db</code></pre>
+          </article>
+          <article class="card">
+            <h3>Linux (Ubuntu / Debian)</h3>
+            <pre><code>sudo apt update
+sudo apt install -y postgresql python3-venv nodejs npm
+sudo systemctl enable --now postgresql
+sudo -u postgres createuser -s "$USER"
+createdb wealth_recon_db</code></pre>
+          </article>
+          <article class="card">
+            <h3>Windows (PowerShell)</h3>
+            <pre><code># Install PostgreSQL 16+, Python 3.9+, Node 18+
+psql -U postgres -c "CREATE DATABASE wealth_recon_db;"
+psql -U postgres -d wealth_recon_db -f backend\schema.sql</code></pre>
+          </article>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <h3>1. Clone &amp; Apply PostgreSQL Schema</h3>
+            <pre><code>git clone https://github.com/g-aki/wealth-recon.git
+cd wealth-recon
+psql -d wealth_recon_db -f backend/schema.sql
+pg_isready</code></pre>
+          </article>
+          <article class="card">
+            <h3>2. Configure Python &amp; Environment</h3>
+            <pre><code>cd backend
+python3 -m venv .venv
+source .venv/bin/activate      # macOS / Linux
+# .venv\Scripts\Activate.ps1   # Windows PowerShell
+pip install -r requirements.txt
+cp .env.example .env</code></pre>
+          </article>
+          <article class="card">
+            <h3>3. Install Node.js Dependencies &amp; Start</h3>
+            <pre><code># Terminal 1 (Backend on 127.0.0.1:8000)
+cd backend &amp;&amp; .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# Terminal 2 (Frontend on 127.0.0.1:5173)
+cd frontend &amp;&amp; npm install
+npm run dev -- --host 127.0.0.1 --port 5173</code></pre>
+            <p style="margin-top: 0.75rem;">On macOS/Linux, you can also run <code>./start.sh</code> from the repository root to load <code>backend/.env</code> and start both servers together.</p>
+          </article>
+          <article class="card">
+            <h3>4. First-Time Startup</h3>
+            <ul>
+              <li>Open <code>http://127.0.0.1:5173</code> in your browser.</li>
+              <li>Create a local user profile (e.g., <code>Demo User</code>) — no password or cloud account is required.</li>
+              <li>Backend startup (<code>app/main.py</code>) automatically initializes tables/migrations, seeds historical SBI TT FX rates, and scans <code>data/</code>.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="environment">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Configuration</p>
+          <h2>Environment Variables (<code>backend/.env</code>)</h2>
+          <p>Copied from <code>backend/.env.example</code> and read by <code>backend/app/db.py</code> and <code>cdsl_cas_parser.py</code>.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Variable</th>
+                <th>Default</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>PGHOST</code> / <code>PGPORT</code></td>
+                <td><code>localhost</code> / <code>5432</code></td>
+                <td>Local PostgreSQL host and port.</td>
+              </tr>
+              <tr>
+                <td><code>PGDATABASE</code></td>
+                <td><code>wealth_recon_db</code></td>
+                <td>Target PostgreSQL database name.</td>
+              </tr>
+              <tr>
+                <td><code>PGUSER</code> / <code>PGPASSWORD</code></td>
+                <td><code>postgres</code> / <em>empty</em></td>
+                <td>Local PostgreSQL role and password.</td>
+              </tr>
+              <tr>
+                <td><code>DATABASE_URL</code></td>
+                <td><em>optional</em></td>
+                <td>Full PostgreSQL connection URI (overrides individual <code>PG*</code> variables if set).</td>
+              </tr>
+              <tr>
+                <td><code>CAS_PDF_PASSWORD</code></td>
+                <td><em>optional</em></td>
+                <td>Password for encrypted CDSL / CAMS CAS PDFs (typically uppercase PAN).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="demo-walkthrough">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Synthetic Demo</p>
+          <h2>Demo Walkthrough Using Synthetic Data</h2>
+          <p>The repository ships zero real personal documents. You can walk through the ingestion and audit flow using synthetic data or the automated test fixtures.</p>
         </div>
         <div class="grid-2">
           <article class="card">
-            <h3>1. Clone &amp; Initialize PostgreSQL</h3>
-            <pre><code>git clone https://github.com/g-aki/wealth-recon.git
-cd wealth-recon
-createdb wealth_recon_db
-psql -d wealth_recon_db -f backend/schema.sql</code></pre>
+            <h3>1. Upload &amp; Preview (Synthetic Example)</h3>
+            <ul>
+              <li>Create a local profile such as <code>Synthetic Demo</code> on <code>http://127.0.0.1:5173</code>.</li>
+              <li>Upload a synthetic bank CSV (e.g., columns <code>Date, Narration, Debit, Credit, Balance</code> with placeholder entries like <code>NEFT-GROWW-10000</code>) and a synthetic broker holdings file.</li>
+              <li>In the preview modal, verify that account numbers and PANs are masked (e.g., <code>XXXXXX1234</code>) and fix any <code>UNKNOWN_SYMBOL</code> prompts before clicking <strong>Approve &amp; Commit</strong>.</li>
+            </ul>
           </article>
           <article class="card">
-            <h3>2. Start FastAPI Backend</h3>
-            <pre><code>cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --host 127.0.0.1 --port 8000</code></pre>
+            <h3>2. Inspect Audit &amp; Run Synthetic Test Suite</h3>
+            <ul>
+              <li>Open the <strong>Bank Cashflow Audit</strong> tab to see matched <code>BROKER_FUND</code> debits vs. unmatched rows, or the <strong>Overview</strong> tab for combined INR/USD/EPF metrics.</li>
+              <li>To exercise every parser and audit engine offline with synthetic fixtures, run the backend and frontend test suites below.</li>
+            </ul>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="testing-troubleshooting">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Verification &amp; Support</p>
+          <h2>Regression Testing &amp; Troubleshooting</h2>
+        </div>
+        <div class="grid-2">
           <article class="card">
-            <h3>3. Start React Frontend</h3>
-            <pre><code>cd frontend
-npm install
-npm run dev -- --host 127.0.0.1 --port 5173</code></pre>
-            <p style="margin-top: 0.75rem;">Alternatively, run <code>./start.sh</code> from the repository root to launch both services together.</p>
-          </article>
-          <article class="card">
-            <h3>4. Run Regression Tests</h3>
-            <pre><code># Backend tests
+            <h3>Regression Testing Commands</h3>
+            <pre><code># Backend test suite (synthetic fixtures)
 backend/.venv/bin/pip install -r backend/requirements-dev.txt
 backend/.venv/bin/pytest backend/tests/ -v
 
-# Frontend tests &amp; build check
+# Backend linter (optional)
+ruff check backend/app backend/tests
+
+# Frontend tests &amp; TypeScript/Vite build
 cd frontend &amp;&amp; npm test &amp;&amp; npm run build</code></pre>
+          </article>
+          <article class="card">
+            <h3>Troubleshooting Common Errors</h3>
+            <ul>
+              <li><strong>Port 8000 or 5173 already in use:</strong> Run <code>./start.sh</code> (which stops existing processes on <code>8000</code>/<code>5173</code>) or terminate the stale process before restarting.</li>
+              <li><strong>PostgreSQL connection refused / auth failed:</strong> Verify <code>pg_isready</code>, ensure <code>wealth_recon_db</code> exists, and check <code>PGUSER</code>/<code>PGPASSWORD</code> in <code>backend/.env</code>.</li>
+              <li><strong>Encrypted CAS PDF fails to parse:</strong> Set <code>CAS_PDF_PASSWORD</code> in <code>backend/.env</code> before uploading CDSL or CAMS CAS PDFs.</li>
+              <li><strong>ModuleNotFoundError (<code>pdfplumber</code>, <code>xlrd</code>):</strong> Ensure you invoke <code>backend/.venv/bin/uvicorn</code> or activate <code>.venv</code> first.</li>
+            </ul>
           </article>
         </div>
       </div>
