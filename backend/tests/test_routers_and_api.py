@@ -236,3 +236,24 @@ def test_load_overview_holdings_cdsl_fallback_without_duplication():
     assert rows[0]["id"] == 10
     assert used_fallback is True
     assert dt == "2026-11-30"
+
+
+def test_frontend_sync_platform_options_match_statement_meta():
+    import re
+    from app.ingest import STATEMENT_META, _matches_scope
+
+    app_tsx = Path(__file__).resolve().parents[2] / "frontend" / "src" / "App.tsx"
+    text = app_tsx.read_text(encoding="utf-8")
+    m = re.search(
+        r"value=\{syncPlatform\}.*?<\/select>",
+        text,
+        re.DOTALL,
+    )
+    assert m, "Could not locate syncPlatform <select> in frontend/src/App.tsx"
+    ui_platforms = set(re.findall(r'<option value="([^"]+)">', m.group(0))) - {"All"}
+    backend_platforms = {plat for plat, _asset in STATEMENT_META.values()}
+
+    # Every dropdown value must match a backend STATEMENT_META platform (catches "Bank Statement" vs "Bank")
+    assert ui_platforms == backend_platforms
+    assert _matches_scope("bank_statement", "Bank", "All") is True
+    assert _matches_scope("bank_statement", "Bank Statement", "All") is False

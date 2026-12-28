@@ -1,6 +1,7 @@
 """Phase 5 unit tests: MF/Equity Overlap & Portfolio Rebalancing Engine."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 import sys
 from pathlib import Path
 
@@ -175,3 +176,92 @@ def test_tax_harvesting_simulation_india_keys_and_no_us_112a_exemption(monkeypat
     # India LT tax: (225,000 - 125,000) * 0.125 = 12,500; India ST tax: 50,000 * 0.20 = 10,000
     assert summary["estimated_tax_on_india_gains_inr"] == 22500.0
     assert summary["harvestable_loss_inr"] == 10000.0
+
+
+def test_tax_harvesting_simulation_below_112a_limit_and_losses(monkeypatch):
+    today = date.today()
+    old_acq = today - timedelta(days=900)
+    new_acq = today - timedelta(days=120)
+
+    fx = FxRateResolver([{"rate_date": old_acq.isoformat(), "tt_buy": 80.0, "tt_sell": 81.0}])
+    monkeypatch.setattr(intelligence, "get_fx_resolver", lambda _ccy="USD": fx)
+    monkeypatch.setattr(
+        intelligence,
+        "get_holding_horizon_analysis",
+        lambda user_id=1: {
+            "cutoff_date": (today - timedelta(days=365)).isoformat(),
+            "summary": {"All": {"lt_pnl": 80000.0, "st_pnl": -15000.0}},
+            "items": [],
+        },
+    )
+
+    conn = _FakeConn(
+        in_rows=[],
+        us_rows=[
+            # US LT gain = (2000 - 1000) * 80 = 80,000 INR -> still taxed at 12.5% = 10,000 (no 1.25L exemption!)
+            {
+                "symbol": "ACME",
+                "broker_platform": "Fidelity",
+                "share_source": "RS",
+                "acquired_date": old_acq.isoformat(),  # ISO string input
+                "quantity": Decimal("10"),
+                "cost_basis": Decimal("1000.00"),
+                "market_value": Decimal("2000.00"),
+                "gain_loss": Decimal("1000.00"),
+            },
+            # US ST loss = (800 - 1000) * 80 = -16,000 INR -> harvest candidate, 0 tax
+            {
+                "symbol": "BETA",
+                "broker_platform": "Schwab",
+                "share_source": "ESPP",
+                "acquired_date": new_acq.isoformat(),
+                "quantity": Decimal("5"),
+                "cost_basis": Decimal("1000.00"),
+                "market_value": Decimal("800.00"),
+                "gain_loss": Decimal("-200.00"),
+            },
+        ],
+    )
+
+    summary = compute_tax_harvesting_simulation(conn, user_id=1)["summary"]
+    assert summary["india_lt_unrealized_gain_inr"] == 80000.0
+    assert summary["estimated_tax_on_india_gains_inr"] == 0.0
+    assert summary["us_lt_unrealized_gain_inr"] == 80000.0
+    assert summary["estimated_tax_on_us_gains_inr"] == 10000.0
+    assert summary["harvestable_loss_inr"] == 16000.0
+
+
+def test_tax_harvesting_simulation_survives_horizon_error(monkeypatch, caplog):
+    today = date.today()
+    old_acq = today - timedelta(days=900)
+    fx = FxRateResolver([{"rate_date": old_acq.isoformat(), "tt_buy": 80.0, "tt_sell": 81.0}])
+    monkeypatch.setattr(intelligence, "get_fx_resolver", lambda _ccy="USD": fx)
+    monkeypatch.setattr(
+        intelligence,
+        "get_holding_horizon_analysis",
+        lambda user_id=1: (_ for _ in ()).throw(RuntimeError("horizon failure")),
+    )
+
+    conn = _FakeConn(
+        in_rows=[],
+        us_rows=[
+            {
+                "symbol": "ACME",
+                "broker_platform": "Fidelity",
+                "share_source": "RS",
+                "acquired_date": old_acq,
+                "quantity": 1,
+                "cost_basis": 1000.0,
+                "market_value": 2000.0,
+                "gain_loss": 1000.0,
+            }
+        ],
+    )
+    with caplog.at_level("WARNING"):
+        res = compute_tax_harvesting_simulation(conn, user_id=1)
+
+    assert res["summary"]["india_lt_unrealized_gain_inr"] == 0.0
+    assert res["summary"]["india_st_unrealized_gain_inr"] == 0.0
+    assert res["summary"]["estimated_tax_on_india_gains_inr"] == 0.0
+    assert res["summary"]["estimated_tax_on_us_gains_inr"] == 10000.0
+    assert any("horizon failure" in rec.message for rec in caplog.records)

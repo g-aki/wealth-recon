@@ -433,3 +433,196 @@ def test_scoped_force_sync_skips_existing_out_of_scope_files_without_parsing(tmp
     assert by_name["other_statement.pdf"] == "skipped_out_of_scope"
     assert by_name["groww_ledger.csv"] == "imported"
     assert conn.events == ["DELETE", "PERSIST:groww_ledger.csv", "COMMIT"]
+
+
+def test_ledger_and_order_dedup_handles_mixed_types_and_whitespace():
+    conn = _FakeIngestConn(
+        ledger_rows=[
+            {
+                "source_platform": "Groww",
+                "transaction_date": date(2026, 1, 10),
+                "transaction_type": "DEPOSIT",
+                "narration": "UPI DEPOSIT",
+                "debit": Decimal("0.00"),
+                "credit": Decimal("5000.00"),
+                "balance": Decimal("5000.00"),
+            }
+        ],
+        tx_rows=[
+            {
+                "source_system": "Paytm_EQ",
+                "external_order_id": "ORD-100",
+                "isin": "INE000000001",
+                "execution_date": date(2026, 1, 10),
+            }
+        ],
+    )
+    existing_ledger, existing_orders = _load_existing_dedup_sets(conn, user_id=1)
+
+    parsed = ParsedStatement(
+        statement_type="groww_fund_ledger",
+        transactions=[
+            # Duplicate of DB row with whitespace + timestamp ISO date
+            {
+                "source_system": "Paytm_EQ",
+                "asset_class": "Equity",
+                "instrument_name": "SYNTH",
+                "isin": " INE000000001 ",
+                "symbol": "SYNTH",
+                "transaction_type": "BUY",
+                "quantity": "1",
+                "unit_price": "100",
+                "gross_amount": "100",
+                "external_order_id": " ORD-100 ",
+                "execution_date": "2026-01-10T00:00:00",
+            },
+            # Two partial fills sharing ORD-200 in the same file are intentionally preserved
+            {
+                "source_system": "Paytm_EQ",
+                "asset_class": "Equity",
+                "instrument_name": "SYNTH",
+                "isin": "INE000000001",
+                "symbol": "SYNTH",
+                "transaction_type": "BUY",
+                "quantity": "2",
+                "unit_price": "100",
+                "gross_amount": "200",
+                "external_order_id": "ORD-200",
+                "execution_date": "2026-01-11",
+            },
+            {
+                "source_system": "Paytm_EQ",
+                "asset_class": "Equity",
+                "instrument_name": "SYNTH",
+                "isin": "INE000000001",
+                "symbol": "SYNTH",
+                "transaction_type": "BUY",
+                "quantity": "2",
+                "unit_price": "100",
+                "gross_amount": "200",
+                "external_order_id": "ORD-200",
+                "execution_date": "2026-01-11",
+            },
+        ],
+        fund_ledger=[
+            # Duplicate using float/int/None/whitespace against DB Decimal/date
+            {
+                "source_platform": " Groww ",
+                "transaction_date": "2026-01-10T00:00:00",
+                "transaction_type": " DEPOSIT ",
+                "narration": "  UPI DEPOSIT  ",
+                "debit": None,
+                "credit": 5000.0,
+                "balance": 5000,
+            },
+            {
+                "source_platform": "Groww",
+                "transaction_date": "2026-01-12",
+                "transaction_type": "DEPOSIT",
+                "narration": "UPI DEPOSIT 2",
+                "debit": "",
+                "credit": "2500.5",
+                "balance": "7500.50",
+            },
+        ],
+    )
+    res = persist_parsed_statement(
+        conn,
+        user_id=1,
+        file_path=Path("mixed.xlsx"),
+        file_hash="hash_mixed",
+        parsed=parsed,
+        existing_ledger_sigs=existing_ledger,
+        existing_order_keys=existing_orders,
+    )
+    # ORD-100 skipped (cross-file match with whitespace/timestamp); both ORD-200 partial fills kept
+    assert res["transactions_count"] == 2
+    assert res["fund_ledger_count"] == 1
+    assert conn.transactions[-1]["external_order_id"] == "ORD-200"
+    assert conn.ledger[-1]["narration"] == "UPI DEPOSIT 2"
+
+
+def test_force_sync_skips_duplicate_hash_within_same_batch(tmp_path, monkeypatch):
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    f1 = dir_a / "copy1.csv"
+    f2 = dir_b / "copy2.csv"
+    f1.write_text("identical-content")
+    f2.write_text("identical-content")
+
+    conn = _FakeTxConn()
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+    monkeypatch.setattr(
+        ingest,
+        "_parse_any_file",
+        lambda _p: ParsedStatement(statement_type="groww_fund_ledger"),
+    )
+    persisted = []
+    monkeypatch.setattr(
+        ingest,
+        "persist_parsed_statement",
+        lambda _c, _u, fp, _fh, _p, _ls, _ok, commit=True: (
+            persisted.append(fp.name),
+            {"filename": fp.name, "status": "imported"},
+        )[1],
+    )
+    monkeypatch.setattr(ingest, "reconcile_paytm_demat_cost_basis", lambda *_a, **_kw: None)
+
+    res = ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
+    assert persisted == ["copy1.csv"]
+    assert {r["filename"]: r["status"] for r in res} == {
+        "copy1.csv": "imported",
+        "copy2.csv": "skipped_duplicate",
+    }
+
+
+def test_scoped_force_sync_deletes_only_bank_and_non_force_skips_existing(tmp_path, monkeypatch):
+    bank_file = tmp_path / "bank.csv"
+    bank_file.write_text("bank-data")
+    bank_hash = ingest._sha256(bank_file)
+
+    deleted_params = []
+
+    class _CapturingConn(_FakeTxConn):
+        def execute(self, sql: str, params=None):
+            q = " ".join(sql.split()).upper()
+            if q.startswith("DELETE FROM SOURCE_FILES"):
+                deleted_params.append(list(params))
+                self.events.append("DELETE")
+                return _FakeCursor()
+            return super().execute(sql, params)
+
+    # Non-force sync must skip existing in-scope file without parsing
+    conn_nf = _CapturingConn(
+        source_files=[{"file_hash": bank_hash, "rows_parsed": 42, "statement_type": "bank_statement"}]
+    )
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn_nf)
+    monkeypatch.setattr(
+        ingest,
+        "_parse_any_file",
+        lambda _p: (_ for _ in ()).throw(AssertionError("Should not re-parse existing file on non-force sync")),
+    )
+    res_nf = ingest_directory(force_reparse=False, platform="Bank", explicit_files=[bank_file], user_id=1)
+    assert res_nf == [{"filename": "bank.csv", "status": "skipped_duplicate", "rows_parsed": 42}]
+    assert deleted_params == []
+
+    # Force sync with platform="Bank" deletes ONLY bank_statement
+    conn_f = _CapturingConn(
+        source_files=[{"file_hash": bank_hash, "rows_parsed": 42, "statement_type": "bank_statement"}]
+    )
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn_f)
+    monkeypatch.setattr(ingest, "_parse_any_file", lambda _p: ParsedStatement(statement_type="bank_statement"))
+    monkeypatch.setattr(
+        ingest,
+        "persist_parsed_statement",
+        lambda _c, _u, fp, _fh, _p, _ls, _ok, commit=True: {"filename": fp.name, "status": "imported"},
+    )
+    monkeypatch.setattr(ingest, "reconcile_paytm_demat_cost_basis", lambda *_a, **_kw: None)
+
+    res_f = ingest_directory(force_reparse=True, platform="Bank", explicit_files=[bank_file], user_id=1)
+    assert res_f == [{"filename": "bank.csv", "status": "imported"}]
+    assert deleted_params == [[1, "bank_statement"]]

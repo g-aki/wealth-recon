@@ -1,13 +1,20 @@
 """Phase 3 unit tests: Balance Sheet Net Worth, Insurance Separation, Dividends & Stock Comp."""
 
+from datetime import date
+from decimal import Decimal
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app import income_analytics  # noqa: E402
 from app.balance_sheet import compute_balance_sheet_totals, get_registry_metadata  # noqa: E402
 from app.fx_rates import FxRateResolver  # noqa: E402
-from app.income_analytics import compute_dividend_summary, compute_stock_comp_summary  # noqa: E402
+from app.income_analytics import (  # noqa: E402
+    compute_dividend_summary,
+    compute_stock_comp_summary,
+    get_dividend_analytics,
+)
 
 
 def test_balance_sheet_registry_covers_required_categories():
@@ -187,3 +194,112 @@ def test_compute_stock_comp_summary():
     assert res["summary"]["espp_lots_count"] == 1
     assert res["summary"]["total_comp_market_value_usd"] == 4000.0
     assert res["summary"]["total_comp_unrealized_gain_usd"] == 1200.0
+
+
+def test_compute_dividend_summary_nearest_prior_empty_resolver_and_bad_date(caplog):
+    # Payout on Sunday 2025-06-15 resolves to Friday 2025-06-13 (NEAREST_PRIOR)
+    resolver = FxRateResolver([{"rate_date": "2025-06-13", "tt_buy": 83.25, "tt_sell": 84.25}])
+    txs = [
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "DIVIDEND",
+            "gross_amount": "10.005",
+            "execution_date": "2025-06-15",
+            "source_system": "US_Fidelity",
+        },
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "DIVIDEND",
+            "gross_amount": "10.00",
+            "execution_date": "invalid-date",
+            "source_system": "US_Fidelity",
+        },
+    ]
+    with caplog.at_level("WARNING"):
+        res = compute_dividend_summary(txs, fx_resolver=resolver)
+
+    assert res["events"][0]["fx_rate"] == 83.25
+    # 10.005 * 83.25 = 832.91625 -> ROUND_HALF_UP -> 832.92
+    assert res["events"][0]["amount_inr"] == 832.92
+    assert res["events"][1]["fx_rate"] == 85.0
+    assert res["events"][1]["amount_inr"] == 850.0
+    assert any("invalid-date" in rec.message for rec in caplog.records)
+
+    # Empty resolver gracefully uses default fallback rate (85.00)
+    empty_res = compute_dividend_summary(
+        [txs[0]], fx_resolver=FxRateResolver([])
+    )
+    assert empty_res["events"][0]["fx_rate"] == 85.0
+
+
+def test_get_dividend_analytics_merges_db_types_and_bank_dedup(monkeypatch):
+    class _Cur:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+    class _Conn:
+        def execute(self, sql, _params=()):
+            q = " ".join(sql.split()).upper()
+            if "FROM CONSOLIDATED_TRANSACTIONS" in q:
+                return _Cur(
+                    [
+                        {
+                            "source_system": "Groww",
+                            "instrument_name": "SAMPLE IN CO",
+                            "symbol": "SAMPLE",
+                            "transaction_type": "DIVIDEND",
+                            "gross_amount": Decimal("1500.00"),
+                            "execution_date": date(2025, 7, 10),
+                            "market": "IN",
+                            "currency": "INR",
+                        },
+                        {
+                            "source_system": "US_Fidelity",
+                            "instrument_name": "ACME",
+                            "symbol": "ACME",
+                            "transaction_type": "DIVIDEND",
+                            "gross_amount": Decimal("50.00"),
+                            "execution_date": date(2025, 6, 15),
+                            "market": "US",
+                            "currency": "USD",
+                        },
+                    ]
+                )
+            if "FROM BANK_TRANSACTIONS" in q:
+                return _Cur(
+                    [
+                        # Duplicate of consolidated Indian dividend -> must be skipped
+                        {
+                            "bank_name": "SAMPLE_BANK",
+                            "transaction_date": date(2025, 7, 10),
+                            "narration": "DIV SAMPLE IN CO",
+                            "credit": Decimal("1500.00"),
+                        },
+                        # Distinct bank dividend credit -> must be included
+                        {
+                            "bank_name": "SAMPLE_BANK",
+                            "transaction_date": date(2025, 8, 1),
+                            "narration": "DIV OTHER CO",
+                            "credit": Decimal("750.00"),
+                        },
+                    ]
+                )
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    monkeypatch.setattr(
+        income_analytics,
+        "get_fx_resolver",
+        lambda: FxRateResolver([{"rate_date": "2025-06-13", "tt_buy": 84.0, "tt_sell": 85.0}]),
+    )
+    res = get_dividend_analytics(_Conn(), user_id=1)
+    assert res["summary"]["india_gross_inr"] == 2250.0
+    assert res["summary"]["us_gross_usd"] == 50.0
+    assert res["summary"]["total_net_inr"] == 2250.0 + 50.0 * 84.0
+    assert res["summary"]["events_count"] == 3
