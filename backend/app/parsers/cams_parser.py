@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -10,6 +11,9 @@ import pdfplumber
 import xlrd
 
 from app.parsers.base import BasePlatformParser, ParsedStatement, register_parser
+from app.parsers.cdsl_cas_parser import _get_cas_password
+
+logger = logging.getLogger(__name__)
 
 
 def _to_decimal(val: Any, default: Decimal = Decimal("0")) -> Decimal:
@@ -178,7 +182,20 @@ def parse_cams_pdf(file_path: Path) -> ParsedStatement:
         re.IGNORECASE,
     )
 
-    with pdfplumber.open(str(file_path)) as pdf:
+    pw = _get_cas_password()
+    pdf = None
+    for attempt_pw in ([pw, ""] if pw else [""]):
+        try:
+            pdf = pdfplumber.open(str(file_path), password=attempt_pw)
+            break
+        except Exception as exc:
+            # Never log attempt_pw (may contain PAN/PII)
+            logger.debug("Failed to open CAMS PDF %s: %s", file_path.name, exc)
+            pdf = None
+    if pdf is None:
+        raise ValueError(f"Unable to open CAMS PDF (check CAS_PDF_PASSWORD in .env): {file_path.name}")
+
+    with pdf:
         all_lines: List[str] = []
         for page in pdf.pages:
             text = page.extract_text() or ""

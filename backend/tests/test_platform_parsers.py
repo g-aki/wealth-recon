@@ -232,3 +232,48 @@ def test_malformed_and_unsupported_documents_fail_visibly(tmp_path: Path):
     empty_csv = tmp_path / "empty.csv"
     empty_csv.write_text("a,b,c\n1,2,3\n", encoding="utf-8")
     assert detect_actual_parser(empty_csv) is None
+
+
+def test_cams_pdf_uses_cas_password_without_logging_secret(tmp_path: Path, monkeypatch, caplog):
+    import logging
+    from app.parsers import cams_parser
+
+    fake_pdf_path = tmp_path / "cams_encrypted.pdf"
+    fake_pdf_path.write_bytes(b"%PDF-1.4")
+    secret_pw = "SYNTHSECRET99"
+    attempts = []
+
+    class _FakePage:
+        def extract_text(self):
+            return ""
+
+    class _FakePdf:
+        pages = [_FakePage()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def _fake_open(_path, password=""):
+        attempts.append(password)
+        if password != secret_pw:
+            raise RuntimeError("PDFPasswordIncorrect")
+        return _FakePdf()
+
+    monkeypatch.setattr(cams_parser, "_get_cas_password", lambda: secret_pw)
+    monkeypatch.setattr(cams_parser.pdfplumber, "open", _fake_open)
+
+    with caplog.at_level(logging.DEBUG):
+        parsed = cams_parser.parse_cams_pdf(fake_pdf_path)
+    assert parsed.statement_type == "cams_pdf_cas"
+    assert attempts == [secret_pw]
+    assert secret_pw not in caplog.text
+
+    # Missing/wrong password raises clear ValueError without leaking secret
+    monkeypatch.setattr(cams_parser, "_get_cas_password", lambda: "WRONGPW123")
+    with pytest.raises(ValueError, match="CAS_PDF_PASSWORD") as exc_info:
+        cams_parser.parse_cams_pdf(fake_pdf_path)
+    assert "WRONGPW123" not in str(exc_info.value)
+    assert "WRONGPW123" not in caplog.text
