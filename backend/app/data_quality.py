@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Dict, List, Optional
 
 from app.analytics import get_cashflow_reconciliation, get_epf_summary
 from app.compare import get_statement_timeline_coverage
 
+logger = logging.getLogger(__name__)
 
 VALID_DQ_STATUSES = {"OPEN", "ACKNOWLEDGED", "RESOLVED"}
 
@@ -26,7 +28,7 @@ def _upsert_issue(conn, user_id: int, issue: Dict[str, Any]) -> None:
             supporting_evidence = EXCLUDED.supporting_evidence,
             suggested_resolution = EXCLUDED.suggested_resolution,
             status = CASE
-                WHEN data_quality_issues.status = 'ACKNOWLEDGED' THEN 'ACKNOWLEDGED'
+                WHEN data_quality_issues.status IN ('ACKNOWLEDGED', 'RESOLVED') THEN data_quality_issues.status
                 ELSE 'OPEN'
             END,
             updated_at = NOW()
@@ -137,71 +139,152 @@ def run_data_quality_scan(conn, user_id: int) -> Dict[str, Any]:
     issues = detect_data_quality_issues(conn, user_id=user_id)
 
     # 4. Reuse timeline-coverage gaps
+    excluded_categories: set[str] = {"SALARY"}
     try:
         tl = get_statement_timeline_coverage(user_id=user_id)
-        for gap in tl.get("missing_gaps", []):
+        timeline_gaps: List[Dict[str, Any]] = []
+        for section_key in ("paytm_eq_tradebook", "paytm_fund_ledger"):
+            section = tl.get(section_key) or {}
+            timeline_gaps.extend(section.get("missing_gaps") or [])
+        for bank in tl.get("bank_statements") or []:
+            timeline_gaps.extend(bank.get("missing_gaps") or [])
+
+        for gap in timeline_gaps:
+            source = str(gap.get("statement_type") or gap.get("source") or "Unknown")
+            gap_start = gap.get("gap_start")
+            gap_end = gap.get("gap_end")
+            period = (
+                f"{gap_start} to {gap_end}"
+                if (gap_start and gap_end)
+                else str(gap.get("period") or "Unknown")
+            )
+            days_missing = gap.get("days_missing")
+            unmatched_cnt = gap.get("unmatched_settlements_count")
+            desc = (
+                f"Missing {days_missing} day(s) of coverage ({period})"
+                + (f"; {unmatched_cnt} unmatched settlement(s) in gap." if unmatched_cnt else ".")
+                if days_missing is not None
+                else str(gap.get("reason") or "Missing statement coverage detected.")
+            )
             issues.append(
                 {
-                    "issue_key": f"DQ_TIMELINE_GAP:{gap.get('source')}:{gap.get('period')}",
+                    "issue_key": f"DQ_TIMELINE_GAP:{source}:{period}",
                     "rule_id": "DQ_TIMELINE_GAP",
                     "severity": "MEDIUM",
                     "category": "TIMELINE",
-                    "title": f"Missing statement period: {gap.get('source')} ({gap.get('period')})",
-                    "description": str(gap.get("reason") or "Missing statement coverage detected."),
+                    "title": f"Missing statement period: {source} ({period})",
+                    "description": desc,
                     "affected_entity": "source_files",
-                    "affected_id": str(gap.get("source")),
+                    "affected_id": source,
                     "supporting_evidence": gap,
                     "suggested_resolution": "Upload the missing statement period for complete FIFO & cashflow coverage.",
                 }
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        excluded_categories.add("TIMELINE")
+        logger.warning("Data-quality timeline gap check failed for user %s: %s", user_id, exc)
 
     # 5. Reuse 3-way cashflow unmatched bank transfers
     try:
         cf = get_cashflow_reconciliation(user_id=user_id)
-        for item in cf.get("items", []):
+        for item in cf.get("transfer_items") or []:
             if item.get("status") == "UNMATCHED":
+                bank_name = str(item.get("bank_name") or "Bank")
+                platform = str(item.get("platform") or "Broker")
+                tx_date = str(item.get("date") or "")
+                direction = str(item.get("direction") or "")
+                amount = item.get("amount")
                 issues.append(
                     {
-                        "issue_key": f"DQ_UNMATCHED_CF:{item.get('bank_tx_id') or item.get('date')}:{item.get('amount')}",
+                        "issue_key": f"DQ_UNMATCHED_CF:{bank_name}:{platform}:{tx_date}:{direction}:{amount}",
                         "rule_id": "DQ_UNMATCHED_BANK_CASHFLOW",
                         "severity": "LOW",
                         "category": "CASHFLOW",
-                        "title": f"Unmatched bank transfer ({item.get('platform', 'Broker')})",
-                        "description": f"Bank transfer of {item.get('amount')} on {item.get('date')} has no matching broker ledger/holding entry.",
+                        "title": f"Unmatched bank transfer ({platform})",
+                        "description": f"Bank transfer ({bank_name}, {direction}) of {amount} on {tx_date} has no matching broker ledger/holding entry.",
                         "affected_entity": "bank_transactions",
-                        "affected_id": str(item.get("bank_tx_id") or item.get("date")),
+                        "affected_id": f"{bank_name}:{tx_date}:{amount}",
                         "supporting_evidence": item,
                         "suggested_resolution": "Upload the corresponding broker fund ledger or mark as non-investment transfer.",
                     }
                 )
-    except Exception:
-        pass
+    except Exception as exc:
+        excluded_categories.add("CASHFLOW")
+        logger.warning("Data-quality cashflow check failed for user %s: %s", user_id, exc)
 
     # 6. Reuse EPF missing FYs
     try:
         epf = get_epf_summary(user_id=user_id)
-        for fy in epf.get("missing_fys", []):
+        transfer_audit = epf.get("transfer_audit") or {}
+        for fy_item in transfer_audit.get("missing_fys") or []:
+            if isinstance(fy_item, dict):
+                fy_label = str(fy_item.get("expected_fy") or "Unknown")
+                member_id = str(fy_item.get("member_id") or "")
+                company_name = str(fy_item.get("company_name") or "")
+                issue_key = f"DQ_EPF_MISSING_FY:{member_id}:{fy_label}"
+                desc = f"EPF passbook coverage is missing financial year {fy_label}" + (
+                    f" for {company_name}." if company_name else "."
+                )
+                evidence = fy_item
+            else:
+                fy_label = str(fy_item)
+                issue_key = f"DQ_EPF_MISSING_FY:{fy_label}"
+                desc = f"EPF passbook coverage is missing financial year {fy_label}."
+                evidence = {"financial_year": fy_label}
             issues.append(
                 {
-                    "issue_key": f"DQ_EPF_MISSING_FY:{fy}",
+                    "issue_key": issue_key,
                     "rule_id": "DQ_EPF_MISSING_FY",
                     "severity": "MEDIUM",
                     "category": "EPF",
-                    "title": f"Missing EPF passbook FY: {fy}",
-                    "description": f"EPF passbook coverage is missing financial year {fy}.",
+                    "title": f"Missing EPF passbook FY: {fy_label}",
+                    "description": desc,
                     "affected_entity": "epf_passbook_entries",
-                    "affected_id": str(fy),
-                    "supporting_evidence": {"financial_year": fy},
+                    "affected_id": fy_label,
+                    "supporting_evidence": evidence,
                     "suggested_resolution": "Download and upload the EPF passbook for this financial year.",
                 }
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        excluded_categories.add("EPF")
+        logger.warning("Data-quality EPF missing-FY check failed for user %s: %s", user_id, exc)
 
+    detected_keys = {iss["issue_key"] for iss in issues}
     for iss in issues:
         _upsert_issue(conn, user_id, iss)
+
+    # Auto-close previously open/acknowledged issues that are no longer detected.
+    # Never touch SALARY rows (managed by salary/insights.py) or categories whose check failed.
+    excl_cats = sorted(excluded_categories)
+    cat_placeholders = ",".join("?" for _ in excl_cats)
+    if detected_keys:
+        key_placeholders = ",".join("?" for _ in detected_keys)
+        conn.execute(
+            f"""
+            UPDATE data_quality_issues
+            SET status = 'RESOLVED',
+                resolution_notes = COALESCE(resolution_notes, 'Auto-resolved: no longer detected by scan'),
+                updated_at = NOW()
+            WHERE user_id = ?
+              AND status IN ('OPEN', 'ACKNOWLEDGED')
+              AND category NOT IN ({cat_placeholders})
+              AND issue_key NOT IN ({key_placeholders})
+            """,
+            [user_id, *excl_cats, *sorted(detected_keys)],
+        )
+    else:
+        conn.execute(
+            f"""
+            UPDATE data_quality_issues
+            SET status = 'RESOLVED',
+                resolution_notes = COALESCE(resolution_notes, 'Auto-resolved: no longer detected by scan'),
+                updated_at = NOW()
+            WHERE user_id = ?
+              AND status IN ('OPEN', 'ACKNOWLEDGED')
+              AND category NOT IN ({cat_placeholders})
+            """,
+            [user_id, *excl_cats],
+        )
 
     return {
         "scanned_count": len(issues),
@@ -278,7 +361,7 @@ def get_data_completeness_summary(conn, user_id: int) -> Dict[str, Any]:
             resolved_count += 1
 
     pending_ca_row = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM corporate_actions WHERE user_id = ? AND status = 'PENDING'",
+        "SELECT COUNT(*) AS cnt FROM corporate_actions WHERE user_id = ? AND status = 'PENDING_APPROVAL'",
         (user_id,),
     ).fetchone()
     pending_ca = int(pending_ca_row["cnt"]) if pending_ca_row else 0
