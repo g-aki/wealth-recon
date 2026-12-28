@@ -586,6 +586,169 @@ def test_salary_commit_rejects_bad_period_and_duplicate_real_pg(pg_data_dir, pg_
     assert p2_dup.exists()
 
 
+def test_upload_commit_atomic_rollback_preserves_staging_real_pg(pg_data_dir, pg_user, monkeypatch):
+    client = TestClient(app, base_url="http://127.0.0.1")
+    batch_id = "11223344556677889900aabbccddeeff"
+    staging_dir = pg_data_dir / "users" / "sample-tester" / "_staging" / batch_id
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    f1 = staging_dir / "bank_ok.csv"
+    f1.write_text("Date,Narration,Debit,Credit,Balance\n", encoding="utf-8")
+    f2 = staging_dir / "bank_fail.csv"
+    f2.write_text("Date,Narration,Debit,Credit,Balance\n", encoding="utf-8")
+
+    dest_dir = pg_data_dir / "users" / "sample-tester" / "Bank"
+    before_dest = set(dest_dir.glob("*")) if dest_dir.exists() else set()
+
+    conn = db_mod.get_connection()
+    try:
+        before_sf = conn.execute("SELECT COUNT(*) AS cnt FROM source_files WHERE user_id = ?", (pg_user,)).fetchone()["cnt"]
+        before_bt = conn.execute("SELECT COUNT(*) AS cnt FROM bank_transactions WHERE user_id = ?", (pg_user,)).fetchone()["cnt"]
+    finally:
+        conn.close()
+
+    real_persist = ui_router.persist_parsed_statement
+    call_count = {"n": 0}
+
+    def _fail_on_second(*args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] == 2:
+            raise RuntimeError("simulated DB failure on file 2")
+        return real_persist(*args, **kwargs)
+
+    monkeypatch.setattr(ui_router, "persist_parsed_statement", _fail_on_second)
+
+    # File 1 succeeds inside Postgres, File 2 raises -> full rollback
+    res = client.post(
+        f"/api/users/{pg_user}/upload/commit",
+        json={
+            "batch_id": batch_id,
+            "platform": "Bank",
+            "approved_files": [
+                {
+                    "filename": "bank_ok.csv",
+                    "statement_type": "bank_statement",
+                    "bank_transactions": [
+                        {
+                            "bank_name": "HDFC",
+                            "transaction_date": "2025-08-01",
+                            "narration": "VALID ROW",
+                            "debit": "0",
+                            "credit": "1000.00",
+                            "balance": "1000.00",
+                            "category": "OTHER",
+                        }
+                    ],
+                },
+                {
+                    "filename": "bank_fail.csv",
+                    "statement_type": "bank_statement",
+                    "bank_transactions": [
+                        {
+                            "bank_name": "HDFC",
+                            "transaction_date": "2025-08-02",
+                            "narration": "SECOND ROW",
+                            "debit": "0",
+                            "credit": "500.00",
+                            "balance": "1500.00",
+                            "category": "OTHER",
+                        }
+                    ],
+                },
+            ],
+        },
+    )
+    assert res.status_code == 500
+    assert "rolled back" in res.json()["detail"].lower()
+
+    # Both staged files remain intact, zero copied files remain in dest_dir, zero rows committed
+    assert f1.exists() and f2.exists()
+    after_dest = set(dest_dir.glob("*")) if dest_dir.exists() else set()
+    assert after_dest == before_dest
+
+    conn = db_mod.get_connection()
+    try:
+        after_sf = conn.execute("SELECT COUNT(*) AS cnt FROM source_files WHERE user_id = ?", (pg_user,)).fetchone()["cnt"]
+        after_bt = conn.execute("SELECT COUNT(*) AS cnt FROM bank_transactions WHERE user_id = ?", (pg_user,)).fetchone()["cnt"]
+    finally:
+        conn.close()
+    assert after_sf == before_sf
+    assert after_bt == before_bt
+
+
+def test_upload_commit_rejects_invalid_rows_with_422(pg_data_dir, pg_user):
+    client = TestClient(app, base_url="http://127.0.0.1")
+    batch_id = "abcdef0123456789abcdef0123456789"
+
+    bad_payloads = [
+        # Bad ISO date on bank transaction
+        {
+            "filename": "bank.csv",
+            "statement_type": "bank_statement",
+            "bank_transactions": [
+                {
+                    "bank_name": "HDFC",
+                    "transaction_date": "NOT-A-DATE",
+                    "debit": "0",
+                    "credit": "100",
+                    "balance": "100",
+                }
+            ],
+        },
+        # Non-numeric amount on fund ledger
+        {
+            "filename": "ledger.csv",
+            "statement_type": "groww_fund_ledger",
+            "fund_ledger": [
+                {
+                    "source_platform": "Groww",
+                    "transaction_date": "2025-08-01",
+                    "debit": "abc",
+                    "credit": "0",
+                    "balance": "0",
+                }
+            ],
+        },
+        # NaN on holding value
+        {
+            "filename": "holdings.xlsx",
+            "statement_type": "groww_stocks_holdings",
+            "holdings": [
+                {
+                    "asset_class": "Equity",
+                    "instrument_name": "ACME",
+                    "source_platform": "Groww",
+                    "quantity": "10",
+                    "invested_value": "NaN",
+                    "current_value": "1000",
+                    "unrealized_pnl": "0",
+                }
+            ],
+        },
+        # Missing required instrument_name on transaction
+        {
+            "filename": "tx.xlsx",
+            "statement_type": "groww_stocks_orders",
+            "transactions": [
+                {
+                    "asset_class": "Equity",
+                    "transaction_type": "BUY",
+                    "quantity": "10",
+                    "unit_price": "100",
+                    "gross_amount": "1000",
+                    "execution_date": "2025-08-01",
+                }
+            ],
+        },
+    ]
+
+    for approved_file in bad_payloads:
+        res = client.post(
+            f"/api/users/{pg_user}/upload/commit",
+            json={"batch_id": batch_id, "platform": "Auto", "approved_files": [approved_file]},
+        )
+        assert res.status_code == 422, f"Expected 422 for {approved_file['filename']}, got {res.status_code}: {res.text}"
+
+
 def test_dividends_and_tax_simulation_real_pg(pg_data_dir, pg_user):
     client = TestClient(app, base_url="http://127.0.0.1")
     old_acq = date.today() - timedelta(days=900)

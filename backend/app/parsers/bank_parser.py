@@ -2,6 +2,7 @@ import csv
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+import re
 from typing import Dict, List, Optional, Tuple
 
 import openpyxl
@@ -9,17 +10,28 @@ import xlrd
 
 from app.parsers.base import BasePlatformParser, ParsedStatement, register_parser
 
+_NUM_DATE_RE = re.compile(r"^(\d{1,2})([/-])(\d{1,2})\2(\d{2}|\d{4})$")
 
-def _dec(val: object) -> Decimal:
+
+def _parse_dec_checked(val: object) -> Tuple[Decimal, bool]:
+    """Parse monetary cell; returns (amount, was_unreadable)."""
     if val is None:
-        return Decimal("0.00")
+        return Decimal("0.00"), False
     s = str(val).strip().replace(",", "").replace("₹", "").replace("Rs.", "").strip()
     if not s or s in ("-", "--"):
-        return Decimal("0.00")
+        return Decimal("0.00"), False
     try:
-        return Decimal(s).quantize(Decimal("0.01"))
+        dec = Decimal(s)
     except InvalidOperation:
-        return Decimal("0.00")
+        return Decimal("0.00"), True
+    if not dec.is_finite():
+        return Decimal("0.00"), True
+    return dec.quantize(Decimal("0.01")), False
+
+
+def _dec(val: object) -> Decimal:
+    dec, _ = _parse_dec_checked(val)
+    return dec
 
 
 def _parse_date(val: object) -> Optional[str]:
@@ -226,7 +238,13 @@ class BankStatementParser(BasePlatformParser):
 
         txs: List[Dict] = []
         dates: List[str] = []
-        for row in rows[header_idx + 1 :]:
+        unreadable_count = 0
+        unreadable_samples: List[str] = []
+        seen_dmy_only = False
+        seen_mdy_only = False
+        ambiguous_dates: List[str] = []
+
+        for row_num, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
             if not row or len(row) <= col_map["date"]:
                 continue
             first_raw = str(row[col_map["date"]] or "").strip()
@@ -235,12 +253,46 @@ class BankStatementParser(BasePlatformParser):
             dt = _parse_date(first_raw)
             if not dt:
                 continue
+
+            dm = _NUM_DATE_RE.match(first_raw)
+            if dm:
+                p1, p2 = int(dm.group(1)), int(dm.group(3))
+                if p1 > 12 and 1 <= p2 <= 12:
+                    seen_dmy_only = True
+                elif p2 > 12 and 1 <= p1 <= 12:
+                    seen_mdy_only = True
+                elif 1 <= p1 <= 12 and 1 <= p2 <= 12 and p1 != p2:
+                    ambiguous_dates.append(first_raw)
+
             narration = str(row[col_map["narration"]] or "").strip() if "narration" in col_map and len(row) > col_map["narration"] else ""
             ref = str(row[col_map["ref"]] or "").strip() if "ref" in col_map and len(row) > col_map["ref"] else None
-            debit = _dec(row[col_map["debit"]]) if "debit" in col_map and len(row) > col_map["debit"] else Decimal("0.00")
-            credit = _dec(row[col_map["credit"]]) if "credit" in col_map and len(row) > col_map["credit"] else Decimal("0.00")
-            balance = _dec(row[col_map["balance"]]) if "balance" in col_map and len(row) > col_map["balance"] else Decimal("0.00")
-            if debit == 0 and credit == 0:
+            debit, bad_deb = (
+                _parse_dec_checked(row[col_map["debit"]])
+                if "debit" in col_map and len(row) > col_map["debit"]
+                else (Decimal("0.00"), False)
+            )
+            credit, bad_crd = (
+                _parse_dec_checked(row[col_map["credit"]])
+                if "credit" in col_map and len(row) > col_map["credit"]
+                else (Decimal("0.00"), False)
+            )
+            balance, bad_bal = (
+                _parse_dec_checked(row[col_map["balance"]])
+                if "balance" in col_map and len(row) > col_map["balance"]
+                else (Decimal("0.00"), False)
+            )
+            for col_label, is_bad, col_key in (
+                ("debit", bad_deb, "debit"),
+                ("credit", bad_crd, "credit"),
+                ("balance", bad_bal, "balance"),
+            ):
+                if is_bad:
+                    unreadable_count += 1
+                    if len(unreadable_samples) < 5:
+                        raw_val = row[col_map[col_key]]
+                        unreadable_samples.append(f"row {row_num} {col_label}={raw_val!r}")
+
+            if debit == 0 and credit == 0 and not (bad_deb or bad_crd):
                 continue
 
             cat, platform = _classify_narration(narration)
@@ -259,11 +311,29 @@ class BankStatementParser(BasePlatformParser):
                 }
             )
 
+        warnings: List[str] = []
+        if unreadable_count > 0:
+            warnings.append(
+                f"Unreadable numeric amount(s) in {unreadable_count} cell(s) (treated as 0.00): "
+                f"{', '.join(unreadable_samples)}."
+            )
+        if seen_dmy_only and seen_mdy_only:
+            warnings.append(
+                "Mixed DD/MM and MM/DD date formats detected in this bank statement; please verify transaction dates before approving."
+            )
+        elif ambiguous_dates and not seen_dmy_only and not seen_mdy_only:
+            warnings.append(
+                f"Ambiguous DD/MM vs MM/DD dates in {len(ambiguous_dates)} row(s) "
+                f"(e.g. {ambiguous_dates[0]}); parsed as DD/MM because no row had a day > 12. "
+                f"Please verify dates before approving."
+            )
+
         return ParsedStatement(
             statement_type="bank_statement",
             bank_transactions=txs,
             period_start=min(dates) if dates else None,
             period_end=max(dates) if dates else None,
+            warnings=warnings,
         )
 
 

@@ -1,7 +1,7 @@
 import hashlib
 import logging
 from collections import deque
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -622,6 +622,116 @@ def persist_parsed_statement(
     }
 
 
+def _to_dec_safe(val: Any) -> Optional[Decimal]:
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return None
+    raw = val.strip().replace(",", "") if isinstance(val, str) else val
+    try:
+        dec = Decimal(str(raw))
+    except (InvalidOperation, ValueError):
+        return None
+    return dec if dec.is_finite() else None
+
+
+def verify_running_balance(
+    rows: List[Dict[str, Any]],
+    label: str,
+    group_key: str,
+    tolerance: Decimal = Decimal("0.05"),
+) -> List[Dict[str, Any]]:
+    """Verify opening + credits - debits == closing and per-row continuity.
+
+    Auto-detects chronological vs reverse-chronological ordering per group and
+    reports exact discontinuities without mutating rows.
+    """
+    if not rows:
+        return []
+
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        g = str(r.get(group_key) or label)
+        grouped.setdefault(g, []).append(r)
+
+    checks: List[Dict[str, Any]] = []
+    for g_name, g_rows in grouped.items():
+        if len(g_rows) < 2:
+            checks.append({
+                "label": label,
+                "group": g_name,
+                "checked": False,
+                "ok": True,
+                "rows_count": len(g_rows),
+            })
+            continue
+
+        def _evaluate(ordered: List[Dict[str, Any]]) -> Dict[str, Any]:
+            parsed_vals: List[Tuple[str, Decimal, Decimal, Decimal]] = []
+            for r in ordered:
+                dt = str(r.get("transaction_date") or "")
+                deb = _to_dec_safe(r.get("debit"))
+                crd = _to_dec_safe(r.get("credit"))
+                bal = _to_dec_safe(r.get("balance"))
+                if deb is None or crd is None or bal is None:
+                    return {
+                        "ok": False,
+                        "unreadable": True,
+                        "mismatch_count": len(ordered),
+                        "samples": [f"{dt}: non-numeric debit/credit/balance"],
+                    }
+                parsed_vals.append((dt, deb, crd, bal))
+
+            first_dt, first_deb, first_crd, first_bal = parsed_vals[0]
+            opening = (first_bal - first_crd + first_deb).quantize(Decimal("0.01"))
+            closing = parsed_vals[-1][3].quantize(Decimal("0.01"))
+            total_credits = sum((c for _, _, c, _ in parsed_vals), Decimal("0")).quantize(Decimal("0.01"))
+            total_debits = sum((d for _, d, _, _ in parsed_vals), Decimal("0")).quantize(Decimal("0.01"))
+            expected_closing = (opening + total_credits - total_debits).quantize(Decimal("0.01"))
+            diff = (closing - expected_closing).quantize(Decimal("0.01"))
+
+            mismatches: List[str] = []
+            prev_bal = parsed_vals[0][3]
+            for dt, deb, crd, bal in parsed_vals[1:]:
+                exp = prev_bal + crd - deb
+                step_diff = (bal - exp).quantize(Decimal("0.01"))
+                if abs(step_diff) > tolerance:
+                    mismatches.append(f"{dt}: expected {exp:.2f}, got {bal:.2f} (diff {step_diff:+.2f})")
+                prev_bal = bal
+
+            return {
+                "ok": abs(diff) <= tolerance and len(mismatches) == 0,
+                "unreadable": False,
+                "opening_balance": float(opening),
+                "total_credits": float(total_credits),
+                "total_debits": float(total_debits),
+                "expected_closing": float(expected_closing),
+                "closing_balance": float(closing),
+                "diff": float(diff),
+                "mismatch_count": len(mismatches),
+                "samples": mismatches[:3],
+            }
+
+        fwd = _evaluate(g_rows)
+        rev = _evaluate(list(reversed(g_rows)))
+        if fwd["ok"]:
+            chosen, orientation = fwd, "chronological"
+        elif rev["ok"]:
+            chosen, orientation = rev, "reverse_chronological"
+        elif rev["mismatch_count"] < fwd["mismatch_count"]:
+            chosen, orientation = rev, "reverse_chronological"
+        else:
+            chosen, orientation = fwd, "chronological"
+
+        checks.append({
+            "label": label,
+            "group": g_name,
+            "checked": True,
+            "orientation": orientation,
+            "rows_count": len(g_rows),
+            **chosen,
+        })
+    return checks
+
+
 def preview_staged_file(
     file_path: Path,
     user_id: int = 1,
@@ -651,7 +761,7 @@ def preview_staged_file(
             l.get("symbol") == "UNKNOWN_SYMBOL" for l in parsed.us_lots
         ) or any(h.get("symbol") == "UNKNOWN_SYMBOL" for h in parsed.holdings)
 
-        warnings: List[str] = []
+        warnings: List[str] = list(parsed.warnings)
         if needs_sym:
             warnings.append(
                 "Stock ticker symbol could not be detected automatically. Please enter the ticker symbol before approving."
@@ -662,11 +772,37 @@ def preview_staged_file(
                 f"Approving this upload will replace {supersedes_count} existing lot(s) for the matching symbol/source."
             )
 
+        balance_checks: List[Dict[str, Any]] = []
+        if parsed.bank_transactions:
+            balance_checks.extend(
+                verify_running_balance(parsed.bank_transactions, label="Bank Statement", group_key="bank_name")
+            )
+        if parsed.fund_ledger:
+            balance_checks.extend(
+                verify_running_balance(parsed.fund_ledger, label="Broker Fund Ledger", group_key="source_platform")
+            )
+        for chk in balance_checks:
+            if not chk.get("ok"):
+                if chk.get("unreadable"):
+                    warnings.append(
+                        f"{chk['label']} ({chk['group']}) balance check could not run due to unreadable numeric values."
+                    )
+                else:
+                    sample_txt = f" First discontinuity: {chk['samples'][0]}." if chk.get("samples") else ""
+                    warnings.append(
+                        f"{chk['label']} ({chk['group']}) balance mismatch: "
+                        f"opening ({chk['opening_balance']:.2f}) + credits ({chk['total_credits']:.2f}) "
+                        f"- debits ({chk['total_debits']:.2f}) = {chk['expected_closing']:.2f}, "
+                        f"closing = {chk['closing_balance']:.2f} (diff {chk['diff']:+.2f}, "
+                        f"{chk['mismatch_count']} row discontinuity/ies).{sample_txt}"
+                    )
+
         return {
             "filename": file_path.name,
             "status": "needs_input" if needs_sym else "ready_for_review",
             "missing_field": "symbol" if needs_sym else None,
             "warnings": warnings,
+            "balance_checks": balance_checks,
             "supersedes_count": supersedes_count,
             "statement_type": parsed.statement_type,
             "period_start": parsed.period_start,

@@ -21,6 +21,7 @@ class ParsedStatement:
     epf_entries: List[Dict[str, Any]] = field(default_factory=list)
     period_start: Optional[str] = None
     period_end: Optional[str] = None
+    warnings: List[str] = field(default_factory=list)
 
 
 class BasePlatformParser(ABC):

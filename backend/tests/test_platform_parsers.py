@@ -277,3 +277,43 @@ def test_cams_pdf_uses_cas_password_without_logging_secret(tmp_path: Path, monke
         cams_parser.parse_cams_pdf(fake_pdf_path)
     assert "WRONGPW123" not in str(exc_info.value)
     assert "WRONGPW123" not in caplog.text
+
+
+def test_bank_parser_warns_on_unreadable_amounts_and_ambiguous_dates(tmp_path: Path):
+    from app.parsers.bank_parser import BankStatementParser
+
+    # 1. Ambiguous DD/MM vs MM/DD + unreadable debit cell (row must NOT be silently dropped)
+    csv_amb = tmp_path / "hdfc_ambiguous.csv"
+    csv_amb.write_text(
+        "Date,Narration,Ref No,Debit,Credit,Balance\n"
+        "03/04/2025,SALARY,R1,0,10000,10000\n"
+        "05/04/2025,CORRUPT DEBIT,R2,1O00,0,9000\n",
+        encoding="utf-8",
+    )
+    parsed = BankStatementParser().parse(csv_amb)
+    assert len(parsed.bank_transactions) == 2
+    assert any("unreadable numeric amount" in w.lower() for w in parsed.warnings)
+    assert any("1O00" in w for w in parsed.warnings)
+    assert any("ambiguous dd/mm vs mm/dd" in w.lower() for w in parsed.warnings)
+
+    # 2. Unambiguous DMY statement (one row has day > 12) -> no ambiguous-date warning
+    csv_dmy = tmp_path / "hdfc_dmy.csv"
+    csv_dmy.write_text(
+        "Date,Narration,Ref No,Debit,Credit,Balance\n"
+        "03/04/2025,SALARY,R1,0,10000,10000\n"
+        "25/04/2025,TRANSFER,R2,2000,0,8000\n",
+        encoding="utf-8",
+    )
+    parsed_dmy = BankStatementParser().parse(csv_dmy)
+    assert parsed_dmy.warnings == []
+
+    # 3. Mixed DMY and MDY rows in same file -> warning emitted
+    csv_mixed = tmp_path / "hdfc_mixed.csv"
+    csv_mixed.write_text(
+        "Date,Narration,Ref No,Debit,Credit,Balance\n"
+        "25/04/2025,SALARY,R1,0,10000,10000\n"
+        "04/26/2025,TRANSFER,R2,2000,0,8000\n",
+        encoding="utf-8",
+    )
+    parsed_mixed = BankStatementParser().parse(csv_mixed)
+    assert any("mixed dd/mm and mm/dd" in w.lower() for w in parsed_mixed.warnings)

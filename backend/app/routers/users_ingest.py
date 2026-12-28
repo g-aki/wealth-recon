@@ -1,3 +1,5 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import logging
@@ -8,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -337,17 +339,305 @@ async def preview_user_statements(
     }
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_iso_date(val: Any, required: bool = True) -> Optional[str]:
+    if val is None or str(val).strip() == "":
+        if required:
+            raise ValueError("Date is required (expected YYYY-MM-DD)")
+        return None
+    s = str(val).strip()
+    if not _ISO_DATE_RE.fullmatch(s):
+        raise ValueError(f"Invalid date format {val!r}; expected YYYY-MM-DD")
+    try:
+        date.fromisoformat(s)
+    except ValueError as exc:
+        raise ValueError(f"Invalid calendar date {val!r}") from exc
+    return s
+
+
+def _parse_decimal_str(val: Any, required: bool = True) -> Optional[str]:
+    if val is None or (isinstance(val, str) and val.strip() == ""):
+        if required:
+            raise ValueError("Numeric value is required")
+        return None
+    raw = val.strip().replace(",", "") if isinstance(val, str) else val
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid numeric value {val!r}")
+    try:
+        dec = Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Invalid numeric value {val!r}") from exc
+    if not dec.is_finite():
+        raise ValueError(f"Numeric value must be finite: {val!r}")
+    return str(dec)
+
+
+def _require_non_empty(val: Any, label: str) -> str:
+    s = str(val or "").strip()
+    if not s:
+        raise ValueError(f"{label} must not be empty")
+    return s
+
+
+class _CommitRowBase(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class HoldingRow(_CommitRowBase):
+    source_system: str = "Groww"
+    asset_class: str
+    instrument_name: str
+    isin: Optional[str] = None
+    symbol: Optional[str] = None
+    amc_or_exchange: Optional[str] = None
+    category: Optional[str] = None
+    sub_category: Optional[str] = None
+    folio_no: Optional[str] = None
+    source_platform: str
+    quantity: str
+    avg_buy_price: Optional[str] = None
+    invested_value: str
+    current_price: Optional[str] = None
+    current_value: str
+    unrealized_pnl: str
+    xirr_pct: Optional[str] = None
+    as_of_date: Optional[str] = None
+    market: str = "IN"
+    currency: str = "INR"
+
+    @field_validator("asset_class", "instrument_name", "source_platform")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("quantity", "invested_value", "current_value", "unrealized_pnl", mode="before")
+    @classmethod
+    def _check_req_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("avg_buy_price", "current_price", "xirr_pct", mode="before")
+    @classmethod
+    def _check_opt_dec(cls, v: Any) -> Optional[str]:
+        return _parse_decimal_str(v, required=False)
+
+    @field_validator("as_of_date", mode="before")
+    @classmethod
+    def _check_opt_date(cls, v: Any) -> Optional[str]:
+        return _parse_iso_date(v, required=False)
+
+
+class TransactionRow(_CommitRowBase):
+    source_system: str = "Groww"
+    asset_class: str
+    instrument_name: str
+    isin: Optional[str] = None
+    symbol: Optional[str] = None
+    folio_no: Optional[str] = None
+    transaction_type: str
+    quantity: str
+    unit_price: str
+    gross_amount: str
+    exchange: Optional[str] = None
+    external_order_id: Optional[str] = None
+    execution_date: str
+    order_status: Optional[str] = None
+    market: str = "IN"
+    currency: str = "INR"
+
+    @field_validator("asset_class", "instrument_name", "transaction_type")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("quantity", "unit_price", "gross_amount", mode="before")
+    @classmethod
+    def _check_req_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("execution_date", mode="before")
+    @classmethod
+    def _check_req_date(cls, v: Any) -> str:
+        return _parse_iso_date(v, required=True)  # type: ignore[return-value]
+
+
+class FundLedgerRow(_CommitRowBase):
+    source_platform: str
+    transaction_date: str
+    settlement_date: Optional[str] = None
+    segment_type: Optional[str] = None
+    transaction_type: Optional[str] = None
+    narration: Optional[str] = None
+    bill_no: Optional[str] = None
+    voucher_no: Optional[str] = None
+    debit: str
+    credit: str
+    balance: str
+
+    @field_validator("source_platform")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "source_platform")
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def _check_req_date(cls, v: Any) -> str:
+        return _parse_iso_date(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("settlement_date", mode="before")
+    @classmethod
+    def _check_opt_date(cls, v: Any) -> Optional[str]:
+        return _parse_iso_date(v, required=False)
+
+    @field_validator("debit", "credit", "balance", mode="before")
+    @classmethod
+    def _check_req_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+
+class UsStockLotRow(_CommitRowBase):
+    source_system: str
+    broker_platform: str
+    asset_class: str
+    symbol: str
+    instrument_name: str
+    plan_id: Optional[str] = None
+    share_source: Optional[str] = None
+    acquired_date: str
+    grant_date: Optional[str] = None
+    holding_period_met_date: Optional[str] = None
+    quantity: str
+    available_to_sell: Optional[str] = None
+    cost_per_share: str
+    cost_basis: str
+    current_price: str
+    market_value: str
+    gain_loss: str
+    gain_loss_pct: Optional[str] = None
+    holding_period: str
+    currency: str = "USD"
+
+    @field_validator("source_system", "broker_platform", "asset_class", "symbol", "instrument_name", "holding_period")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("acquired_date", mode="before")
+    @classmethod
+    def _check_req_date(cls, v: Any) -> str:
+        return _parse_iso_date(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("grant_date", "holding_period_met_date", mode="before")
+    @classmethod
+    def _check_opt_date(cls, v: Any) -> Optional[str]:
+        return _parse_iso_date(v, required=False)
+
+    @field_validator(
+        "quantity", "cost_per_share", "cost_basis", "current_price", "market_value", "gain_loss", mode="before"
+    )
+    @classmethod
+    def _check_req_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("available_to_sell", "gain_loss_pct", mode="before")
+    @classmethod
+    def _check_opt_dec(cls, v: Any) -> Optional[str]:
+        return _parse_decimal_str(v, required=False)
+
+
+class BankTransactionRow(_CommitRowBase):
+    bank_name: str
+    transaction_date: str
+    narration: Optional[str] = None
+    reference_no: Optional[str] = None
+    debit: str
+    credit: str
+    balance: str
+    category: str = "OTHER"
+    matched_platform: Optional[str] = None
+
+    @field_validator("bank_name", "category")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def _check_req_date(cls, v: Any) -> str:
+        return _parse_iso_date(v, required=True)  # type: ignore[return-value]
+
+    @field_validator("debit", "credit", "balance", mode="before")
+    @classmethod
+    def _check_req_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+
+class EpfEntryRow(_CommitRowBase):
+    uan: Optional[str] = None
+    member_id: str
+    company_name: str
+    financial_year: str
+    wage_month: Optional[str] = None
+    transaction_date: Optional[str] = None
+    particulars: Optional[str] = None
+    tx_type: str
+    ee_deposit: str = "0"
+    er_deposit: str = "0"
+    eps_contribution: str = "0"
+    ee_withdrawal: str = "0"
+    er_withdrawal: str = "0"
+    ee_balance: str = "0"
+    er_balance: str = "0"
+    pension_balance: str = "0"
+
+    @field_validator("member_id", "company_name", "financial_year", "tx_type")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def _check_opt_date(cls, v: Any) -> Optional[str]:
+        return _parse_iso_date(v, required=False)
+
+    @field_validator(
+        "ee_deposit",
+        "er_deposit",
+        "eps_contribution",
+        "ee_withdrawal",
+        "er_withdrawal",
+        "ee_balance",
+        "er_balance",
+        "pension_balance",
+        mode="before",
+    )
+    @classmethod
+    def _check_dec(cls, v: Any) -> str:
+        return _parse_decimal_str(v, required=True)  # type: ignore[return-value]
+
+
 class ApprovedFilePayload(BaseModel):
     filename: str
     statement_type: str
     period_start: Optional[str] = None
     period_end: Optional[str] = None
-    holdings: List[Dict[str, Any]] = []
-    transactions: List[Dict[str, Any]] = []
-    fund_ledger: List[Dict[str, Any]] = []
-    us_lots: List[Dict[str, Any]] = []
-    bank_transactions: List[Dict[str, Any]] = []
-    epf_entries: List[Dict[str, Any]] = []
+    holdings: List[HoldingRow] = []
+    transactions: List[TransactionRow] = []
+    fund_ledger: List[FundLedgerRow] = []
+    us_lots: List[UsStockLotRow] = []
+    bank_transactions: List[BankTransactionRow] = []
+    epf_entries: List[EpfEntryRow] = []
+
+    @field_validator("filename", "statement_type")
+    @classmethod
+    def _check_non_empty(cls, v: str) -> str:
+        return _require_non_empty(v, "Field")
+
+    @field_validator("period_start", "period_end", mode="before")
+    @classmethod
+    def _check_opt_date(cls, v: Any) -> Optional[str]:
+        return _parse_iso_date(v, required=False)
 
 
 class UploadCommitRequest(BaseModel):
@@ -373,48 +663,73 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
 
     conn = get_connection()
     results: List[Dict[str, Any]] = []
+    created_dest_paths: List[Path] = []
+    committed = False
     try:
-        existing_ledger_sigs, existing_order_keys = _load_existing_dedup_sets(conn, user_id)
-
+        # Pre-validate all approved files before copying any file or writing to Postgres.
+        precheck_issues: List[Dict[str, Any]] = []
         for af in req.approved_files:
             fname = Path(af.filename).name
             staged_path = staging_dir / fname
             if not staged_path.is_file():
-                results.append({
+                precheck_issues.append({
                     "filename": fname,
                     "status": "error",
                     "error": "Staged file missing",
                 })
                 continue
+            holdings = [h.model_dump() for h in af.holdings]
+            transactions = [t.model_dump() for t in af.transactions]
+            fund_ledger = [fl.model_dump() for fl in af.fund_ledger]
+            us_lots = [lot.model_dump() for lot in af.us_lots]
+            bank_transactions = [bt.model_dump() for bt in af.bank_transactions]
+            epf_entries = [epf.model_dump() for epf in af.epf_entries]
 
             has_unknown = any(
                 item.get("symbol") == "UNKNOWN_SYMBOL"
-                for coll in (af.transactions, af.holdings, af.us_lots)
+                for coll in (transactions, holdings, us_lots)
                 for item in coll
             )
             if has_unknown:
-                results.append({
+                precheck_issues.append({
                     "filename": fname,
                     "status": "needs_input",
                     "missing_field": "symbol",
                     "error": "Please fill in the stock ticker symbol before approving.",
                 })
-                continue
 
-            holdings = af.holdings
-            transactions = af.transactions
-            if af.statement_type in _US_LOT_SNAPSHOT_TYPES and af.us_lots:
-                holdings = _aggregate_lots_to_holdings(af.us_lots)
-                transactions = _lots_to_transactions(af.us_lots)
+        if precheck_issues:
+            # Leave staging_dir intact so the user can fix missing inputs and retry.
+            return {
+                "user_id": user_id,
+                "imported_files": 0,
+                "results": precheck_issues,
+            }
+
+        existing_ledger_sigs, existing_order_keys = _load_existing_dedup_sets(conn, user_id)
+
+        for af in req.approved_files:
+            fname = Path(af.filename).name
+            staged_path = staging_dir / fname
+
+            holdings = [h.model_dump() for h in af.holdings]
+            transactions = [t.model_dump() for t in af.transactions]
+            fund_ledger = [fl.model_dump() for fl in af.fund_ledger]
+            us_lots = [lot.model_dump() for lot in af.us_lots]
+            bank_transactions = [bt.model_dump() for bt in af.bank_transactions]
+            epf_entries = [epf.model_dump() for epf in af.epf_entries]
+            if af.statement_type in _US_LOT_SNAPSHOT_TYPES and us_lots:
+                holdings = _aggregate_lots_to_holdings(us_lots)
+                transactions = _lots_to_transactions(us_lots)
 
             parsed = ParsedStatement(
                 statement_type=af.statement_type,
                 holdings=holdings,
                 transactions=transactions,
-                fund_ledger=af.fund_ledger,
-                us_lots=af.us_lots,
-                bank_transactions=af.bank_transactions,
-                epf_entries=af.epf_entries,
+                fund_ledger=fund_ledger,
+                us_lots=us_lots,
+                bank_transactions=bank_transactions,
+                epf_entries=epf_entries,
                 period_start=af.period_start,
                 period_end=af.period_end,
             )
@@ -422,7 +737,8 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
             file_hash = _sha256(staged_path)
             dest_path = _hashed_dest_path(dest_dir, fname, file_hash)
             if not dest_path.exists():
-                shutil.move(str(staged_path), str(dest_path))
+                shutil.copy2(str(staged_path), str(dest_path))
+                created_dest_paths.append(dest_path)
 
             res = persist_parsed_statement(
                 conn,
@@ -432,13 +748,31 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
                 parsed,
                 existing_ledger_sigs,
                 existing_order_keys,
+                commit=False,
             )
             results.append(res)
 
-        reconcile_paytm_demat_cost_basis(conn, user_id=user_id)
+        reconcile_paytm_demat_cost_basis(conn, user_id=user_id, commit=False)
+        conn.commit()
+        committed = True
+    except HTTPException:
+        conn.rollback()
+        for p in created_dest_paths:
+            p.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        conn.rollback()
+        for p in created_dest_paths:
+            p.unlink(missing_ok=True)
+        logger.exception("Atomic upload commit failed for user %s batch %s", user_id, req.batch_id)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Commit failed and was rolled back; staged files were preserved. ({exc})",
+        )
     finally:
         conn.close()
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        if committed:
+            shutil.rmtree(staging_dir, ignore_errors=True)
 
     return {
         "user_id": user_id,

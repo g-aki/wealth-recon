@@ -620,10 +620,21 @@ def test_commit_staged_upload_keeps_both_versions_with_same_filename(tmp_path):
     saved_paths = []
 
     class _Conn:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            self.rolled_back = True
+
         def close(self):
             return None
 
-    def _fake_persist(_c, _u, fp, _fh, _p, _ls, _ok):
+    def _fake_persist(_c, _u, fp, _fh, _p, _ls, _ok, commit=True):
+        assert commit is False
         saved_paths.append(fp)
         return {"filename": fp.name, "status": "imported"}
 
@@ -684,3 +695,73 @@ def test_upload_preview_surfaces_warning_for_invalid_symbol_overrides(tmp_path, 
     assert len(body["warnings"]) == 1
     assert "symbol_overrides" in body["warnings"][0]
     assert any("symbol_overrides" in rec.message for rec in caplog.records)
+
+
+def test_verify_running_balance_bank_and_ledger_orientations():
+    from app.ingest import verify_running_balance
+
+    # Valid chronological bank statement (1000 -> 1500 -> 1300)
+    chron_ok = [
+        {"bank_name": "HDFC", "transaction_date": "2025-06-01", "debit": "0", "credit": "500.00", "balance": "1500.00"},
+        {"bank_name": "HDFC", "transaction_date": "2025-06-02", "debit": "200.00", "credit": "0", "balance": "1300.00"},
+    ]
+    res_ok = verify_running_balance(chron_ok, "Bank Statement", "bank_name")
+    assert len(res_ok) == 1
+    assert res_ok[0]["ok"] is True
+    assert res_ok[0]["orientation"] == "chronological"
+    assert res_ok[0]["opening_balance"] == 1000.0
+    assert res_ok[0]["closing_balance"] == 1300.0
+    assert res_ok[0]["diff"] == 0.0
+
+    # Valid reverse-chronological broker fund ledger (Groww style)
+    rev_ok = list(reversed([
+        {"source_platform": "Groww", "transaction_date": "2025-06-01", "debit": "0", "credit": "10000.00", "balance": "10000.00"},
+        {"source_platform": "Groww", "transaction_date": "2025-06-02", "debit": "3500.00", "credit": "0", "balance": "6500.00"},
+        {"source_platform": "Groww", "transaction_date": "2025-06-03", "debit": "0", "credit": "500.00", "balance": "7000.00"},
+    ]))
+    res_rev = verify_running_balance(rev_ok, "Broker Fund Ledger", "source_platform")
+    assert res_rev[0]["ok"] is True
+    assert res_rev[0]["orientation"] == "reverse_chronological"
+    assert res_rev[0]["diff"] == 0.0
+
+    # Broken running balance (missing/corrupted row)
+    broken = [
+        {"bank_name": "HDFC", "transaction_date": "2025-06-01", "debit": "0", "credit": "500.00", "balance": "1500.00"},
+        {"bank_name": "HDFC", "transaction_date": "2025-06-02", "debit": "200.00", "credit": "0", "balance": "1250.00"},
+    ]
+    res_bad = verify_running_balance(broken, "Bank Statement", "bank_name")
+    assert res_bad[0]["ok"] is False
+    assert res_bad[0]["diff"] == -50.0
+    assert res_bad[0]["mismatch_count"] == 1
+    assert res_bad[0]["samples"]
+
+
+def test_preview_staged_file_warns_on_bank_balance_mismatch(tmp_path):
+    from app import ingest as ingest_mod
+
+    bad_csv = tmp_path / "hdfc_mismatch.csv"
+    bad_csv.write_text(
+        "Date,Narration,Ref No,Debit,Credit,Balance\n"
+        "01/06/2025,SALARY,R1,0,10000,10000\n"
+        "02/06/2025,TRANSFER,R2,2000,0,7500\n",
+        encoding="utf-8",
+    )
+
+    class _Cur:
+        def fetchone(self):
+            return None
+
+    class _Conn:
+        def execute(self, _sql, _params=()):
+            return _Cur()
+
+        def close(self):
+            return None
+
+    with patch.object(ingest_mod, "get_connection", return_value=_Conn()):
+        preview = ingest_mod.preview_staged_file(bad_csv, user_id=1)
+
+    assert len(preview["balance_checks"]) == 1
+    assert preview["balance_checks"][0]["ok"] is False
+    assert preview["balance_checks"][0]["diff"] == -500.0
+    assert any("balance mismatch" in w.lower() for w in preview["warnings"])
