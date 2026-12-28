@@ -122,20 +122,12 @@ def _tx_to_cf(txs: List[Dict[str, Any]]) -> List[Tuple[date, float]]:
 
 
 def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, Any]:
+    from app.foundation import load_current_holdings
+
     today = date.fromisoformat(as_of) if as_of else date.today()
     conn = get_connection()
     try:
-        holdings = conn.execute(
-            """
-            SELECT * FROM consolidated_holdings
-            WHERE user_id = ? AND market = 'IN'
-              AND (
-                source_system IN ('Groww', 'Zerodha')
-                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
-              )
-            """,
-            (user_id,),
-        ).fetchall()
+        holdings, _, _ = load_current_holdings(conn, user_id)
 
         in_txs = conn.execute(
             "SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN' ORDER BY execution_date ASC, id ASC",
@@ -230,13 +222,13 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
             matched_txs: List[Dict[str, Any]] = []
             if h["source_system"] == "Zerodha":
                 matched_txs = zerodha_by_isin.get(h.get("isin") or "", [])
-            elif h["source_system"] == "Paytm_PDF":
+            elif h["source_system"] == "Paytm_PDF" and h["asset_class"] != "Mutual Fund":
                 matched_txs = paytm_eq_by_isin.get(h.get("isin") or "", [])
             elif h["asset_class"] != "Mutual Fund":
                 matched_txs = groww_eq_by_isin.get(h.get("isin") or "", [])
             else:
                 folio = _norm_folio(h.get("folio_no"))
-                cand = cams_by_folio.get(folio, [])
+                cand = cams_by_folio.get(folio, []) if folio else []
                 if cand:
                     h_words = set(_norm_name(h["instrument_name"]).split())
                     by_name: Dict[str, List[Dict[str, Any]]] = {}
@@ -244,6 +236,11 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                         by_name.setdefault(c["instrument_name"], []).append(c)
                     best_name = max(by_name.keys(), key=lambda nm: len(h_words & set(_norm_name(nm).split())))
                     matched_txs = by_name[best_name]
+                elif h["source_system"] == "Paytm_PDF":
+                    nm = _norm_name(h["instrument_name"])
+                    matched_txs = [t for t in paytm_mf_txs if _norm_name(t["instrument_name"]) == nm]
+                    if not matched_txs:
+                        matched_txs = [t for t in cams_mf_txs if _norm_name(t["instrument_name"]) == nm]
                 else:
                     nm = _norm_name(h["instrument_name"])
                     matched_txs = [t for t in groww_txs if t["asset_class"] == "Mutual Fund" and _norm_name(t["instrument_name"]) == nm]
@@ -252,7 +249,8 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
             if cur > 0:
                 cfs.append((today, cur))
             xirr_val = compute_xirr(cfs)
-            first_dt = str(matched_txs[0]["execution_date"]) if matched_txs else None
+            buy_txs = [t for t in matched_txs if str(t.get("transaction_type") or "").upper() == "BUY"]
+            first_dt = str(buy_txs[0]["execution_date"]) if buy_txs else None
             days_held = (today - date.fromisoformat(first_dt)).days if first_dt else None
             abs_ret = round(((cur - inv) / inv) * 100.0, 2) if inv > 0 else 0.0
 
@@ -367,17 +365,9 @@ def get_cashflow_reconciliation(user_id: int = 1) -> Dict[str, Any]:
             (user_id,),
         ).fetchall()
 
-        holdings = conn.execute(
-            """
-            SELECT * FROM consolidated_holdings
-            WHERE user_id = ? AND market = 'IN'
-              AND (
-                source_system IN ('Groww', 'Zerodha')
-                OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
-              )
-            """,
-            (user_id,),
-        ).fetchall()
+        from app.foundation import load_current_holdings
+
+        holdings, _, _ = load_current_holdings(conn, user_id)
 
         # Leg 2: Broker Fund Ledgers (Groww & Paytm Money)
         broker_summary: Dict[str, Dict[str, Any]] = {}

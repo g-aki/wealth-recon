@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional
 
 from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.compare import get_holding_horizon_analysis
+from app.foundation import load_current_holdings
 from app.fx_rates import get_fx_resolver
 
 logger = logging.getLogger(__name__)
@@ -164,17 +166,7 @@ def compute_overlap_from_records(
 
 
 def get_portfolio_overlap(conn, user_id: int) -> Dict[str, Any]:
-    holdings = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT instrument_name, isin, symbol, asset_class, category, current_value
-            FROM consolidated_holdings
-            WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-            """,
-            (user_id,),
-        ).fetchall()
-    ]
+    holdings, _, _ = load_current_holdings(conn, user_id)
     disclosures = [
         dict(r)
         for r in conn.execute("SELECT * FROM fund_disclosures WHERE user_id = ?", (user_id,)).fetchall()
@@ -193,14 +185,7 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     except ValueError:
         cutoff_2yr = date(today.year - 2, 2, 28)
 
-    in_rows = conn.execute(
-        """
-        SELECT source_system, asset_class, instrument_name, symbol, invested_value, current_value, unrealized_pnl
-        FROM consolidated_holdings
-        WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-        """,
-        (user_id,),
-    ).fetchall()
+    in_rows, _, _ = load_current_holdings(conn, user_id)
 
     us_rows = conn.execute(
         """
@@ -216,9 +201,13 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     total_harvestable_loss_inr = 0.0
     est_lt_gain_inr = 0.0
     est_st_gain_inr = 0.0
+    us_loss_inr = 0.0
 
     for r in in_rows:
-        pnl = float(r["unrealized_pnl"] or 0)
+        pnl = float(
+            Decimal(str(r.get("current_value") or 0))
+            - Decimal(str(r.get("invested_value") or 0))
+        )
         total_unrealized_gain_inr += pnl
         if pnl < 0:
             total_harvestable_loss_inr += abs(pnl)
@@ -249,6 +238,7 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
             else:
                 est_st_gain_inr += pnl_inr
         else:
+            us_loss_inr += abs(pnl_inr)
             total_harvestable_loss_inr += abs(pnl_inr)
             candidates.append(
                 {
@@ -268,11 +258,13 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     # Also include Indian Equity/MF ST vs LT unrealized gains via existing holding-horizon engine
     in_lt_gain_inr = 0.0
     in_st_gain_inr = 0.0
+    in_unclassified_pnl_inr = 0.0
     try:
         horizon = get_holding_horizon_analysis(user_id=user_id)
         overall_h = (horizon.get("summary") or {}).get("All") or {}
         in_lt_gain_inr = float(overall_h.get("lt_pnl") or 0.0)
         in_st_gain_inr = float(overall_h.get("st_pnl") or 0.0)
+        in_unclassified_pnl_inr = float(overall_h.get("unclassified_pnl") or 0.0)
     except Exception as exc:
         logger.warning("Failed to load holding horizon analysis for user %s: %s", user_id, exc)
 
@@ -286,8 +278,10 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
             "harvestable_loss_inr": round(total_harvestable_loss_inr, 2),
             "us_lt_unrealized_gain_inr": round(est_lt_gain_inr, 2),
             "us_st_unrealized_gain_inr": round(est_st_gain_inr, 2),
+            "us_unrealized_loss_inr": round(-us_loss_inr, 2),
             "india_lt_unrealized_gain_inr": round(in_lt_gain_inr, 2),
             "india_st_unrealized_gain_inr": round(in_st_gain_inr, 2),
+            "india_unclassified_unrealized_pnl_inr": round(in_unclassified_pnl_inr, 2),
             "combined_lt_unrealized_gain_inr": round(combined_lt_gain, 2),
             "estimated_tax_on_us_gains_inr": round(est_tax_if_sold_today, 2),
             "estimated_tax_on_india_gains_inr": round(est_india_tax, 2),
@@ -376,15 +370,10 @@ def save_allocation_targets(conn, user_id: int, targets: Dict[str, float]) -> Di
 
 
 def get_rebalance_analysis(conn, user_id: int, mode: str = "FRESH_INVESTMENT") -> Dict[str, Any]:
-    in_row = conn.execute(
-        """
-        SELECT COALESCE(SUM(current_value), 0) AS cur
-        FROM consolidated_holdings
-        WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-        """,
-        (user_id,),
-    ).fetchone()
-    in_eq_val = float(in_row["cur"] or 0) if in_row else 0.0
+    in_holdings, _, _ = load_current_holdings(conn, user_id)
+    in_eq_val = float(
+        sum((Decimal(str(h.get("current_value") or 0)) for h in in_holdings), Decimal("0"))
+    )
 
     fx = get_fx_resolver("USD")
     cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)

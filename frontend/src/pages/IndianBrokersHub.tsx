@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import { Building2, FileCheck2, Layers, Search, ShieldCheck, TrendingUp } from "lucide-react";
-import AssetAllocationSection, { computeAllocation } from "../components/AssetAllocationSection";
+import AssetAllocationSection, {
+  computeAllocation,
+  getCurrentHoldings,
+} from "../components/AssetAllocationSection";
 import ExportCsvButton from "../components/ExportCsvButton";
 import IndianCapitalGainsSection from "../components/IndianCapitalGainsSection";
 import IndianYearlyPurchasesSection from "../components/IndianYearlyPurchasesSection";
@@ -51,10 +54,14 @@ interface BrokerDescriptor {
   countFor: (holdings: Holding[]) => number;
 }
 
-const isPrimaryBrokerHolding = (h: Holding) =>
-  h.source_system === "Groww" ||
-  h.source_system === "Zerodha" ||
-  (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
+function countLatestSnapshot(rows: Holding[]): number {
+  const dates = rows
+    .map((h) => String(h.as_of_date ?? ""))
+    .filter(Boolean)
+    .sort();
+  const latest = dates.pop() ?? "";
+  return latest ? rows.filter((h) => String(h.as_of_date ?? "") === latest).length : rows.length;
+}
 
 const BROKER_REGISTRY: BrokerDescriptor[] = [
   {
@@ -62,7 +69,7 @@ const BROKER_REGISTRY: BrokerDescriptor[] = [
     label: "All Brokers",
     subtitle: "Consolidated India Broker Holdings",
     icon: Layers,
-    countFor: (hs) => hs.filter(isPrimaryBrokerHolding).length,
+    countFor: (hs) => getCurrentHoldings(hs).length,
   },
   {
     id: "groww",
@@ -90,14 +97,17 @@ const BROKER_REGISTRY: BrokerDescriptor[] = [
     label: "CAMS (RTA)",
     subtitle: "Registrar MF Holdings & Ledger",
     icon: FileCheck2,
-    countFor: (hs) => hs.filter((h) => h.source_system === "CAMS_PDF").length,
+    countFor: (hs) => countLatestSnapshot(hs.filter((h) => h.source_system === "CAMS_PDF")),
   },
   {
     id: "cdsl_cas",
     label: "CDSL CAS",
     subtitle: "Depository Stocks, ETFs & MFs",
     icon: ShieldCheck,
-    countFor: (hs) => hs.filter((h) => h.source_system === "CDSL_CAS" && Number(h.quantity) > 0).length,
+    countFor: (hs) =>
+      countLatestSnapshot(
+        hs.filter((h) => h.source_system === "CDSL_CAS" && Number(h.quantity) > 0)
+      ),
   },
 ];
 
@@ -124,8 +134,7 @@ export default function IndianBrokersHub({
 
   const allPrimaryHoldings = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return holdings.filter((h) => {
-      if (!isPrimaryBrokerHolding(h)) return false;
+    return getCurrentHoldings(holdings).filter((h) => {
       const plat =
         h.source_platform === "Paytm Money" || h.source_platform === "External"
           ? "Paytm Money"

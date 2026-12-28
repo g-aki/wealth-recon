@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.data_quality import list_data_quality_issues
+from app.foundation import load_current_holdings
 from app.fx_rates import get_fx_resolver
 from app.planning import get_nominee_audit, list_goals_with_projections
 
@@ -188,15 +190,10 @@ def get_portfolio_stress_test(
     concentrated_symbol: Optional[str] = None,
     concentrated_shock_pct: float = 0.0,
 ) -> Dict[str, Any]:
-    in_row = conn.execute(
-        """
-        SELECT COALESCE(SUM(current_value), 0) AS cur
-        FROM consolidated_holdings
-        WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-        """,
-        (user_id,),
-    ).fetchone()
-    in_eq = float(in_row["cur"] or 0) if in_row else 0.0
+    in_holdings, _, _ = load_current_holdings(conn, user_id)
+    in_eq = float(
+        sum((Decimal(str(h.get("current_value") or 0)) for h in in_holdings), Decimal("0"))
+    )
 
     fx = get_fx_resolver("USD")
     cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
@@ -225,16 +222,16 @@ def get_portfolio_stress_test(
             (user_id, sym_up),
         ).fetchone()
         conc_val_inr += float(us_sym_row["val_usd"] or 0) * float(cur_rate) if us_sym_row else 0.0
-        in_sym_row = conn.execute(
-            """
-            SELECT COALESCE(SUM(current_value), 0) AS cur
-            FROM consolidated_holdings
-            WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-              AND UPPER(COALESCE(symbol, instrument_name)) = ?
-            """,
-            (user_id, sym_up),
-        ).fetchone()
-        conc_val_inr += float(in_sym_row["cur"] or 0) if in_sym_row else 0.0
+        conc_val_inr += float(
+            sum(
+                (
+                    Decimal(str(h.get("current_value") or 0))
+                    for h in in_holdings
+                    if str(h.get("symbol") or h.get("instrument_name") or "").upper() == sym_up
+                ),
+                Decimal("0"),
+            )
+        )
 
     return simulate_stress_test(
         buckets,

@@ -229,8 +229,8 @@ def test_init_db_does_not_seed_default_user(monkeypatch):
     assert not any("INSERT INTO users" in s for s in executed_sql)
 
 
-def test_load_overview_holdings_cdsl_fallback_without_duplication():
-    from app.routers.portfolio import _load_overview_holdings
+def test_load_current_holdings_cdsl_fallback_without_duplication():
+    from app.foundation import load_current_holdings
 
     class _Cur:
         def __init__(self, rows=None, one=None):
@@ -243,23 +243,207 @@ def test_load_overview_holdings_cdsl_fallback_without_duplication():
         def fetchone(self):
             return self._one
 
-    # Case 1: Primary broker holdings exist -> CDSL_CAS must NOT be included
+    # Case 1: Primary broker holdings exist -> CDSL_CAS must NOT be included;
+    # Paytm_PDF Mutual Fund IS included when not mirrored in Groww External.
     class _ConnWithPrimary:
         def execute(self, sql, params=None):
-            if "source_system IN ('Groww', 'Zerodha')" in sql:
-                return _Cur(rows=[{"id": 1, "source_system": "Groww", "current_value": "1000"}])
+            if "source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')" in sql:
+                return _Cur(
+                    rows=[
+                        {"id": 1, "source_system": "Groww", "asset_class": "Equity", "current_value": "1000"},
+                        {
+                            "id": 2,
+                            "source_system": "Paytm_PDF",
+                            "asset_class": "Mutual Fund",
+                            "instrument_name": "Alpha Flexi Cap Direct Plan-Growth",
+                            "current_value": "500",
+                        },
+                    ]
+                )
             raise AssertionError(f"Unexpected fallback query when primary exists: {sql}")
 
-    rows, used_fallback, dt = _load_overview_holdings(_ConnWithPrimary(), user_id=1)
-    assert len(rows) == 1
-    assert rows[0]["source_system"] == "Groww"
+    rows, used_fallback, dt = load_current_holdings(_ConnWithPrimary(), user_id=1)
+    assert [r["id"] for r in rows] == [1, 2]
     assert used_fallback is False
     assert dt is None
 
-    # Case 2: No primary holdings -> falls back ONLY to latest CDSL_CAS as_of_date
+    # Case 2: Groww External MF mirrors one Paytm_PDF MF -> deduplicated 1-to-1
+    class _ConnWithOverlap:
+        def execute(self, sql, params=None):
+            if "FROM consolidated_transactions" in sql:
+                return _Cur(rows=[])
+            if "source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')" in sql:
+                return _Cur(
+                    rows=[
+                        {
+                            "id": 1,
+                            "source_system": "Groww",
+                            "source_platform": "External",
+                            "asset_class": "Mutual Fund",
+                            "instrument_name": "Alpha Flexi Cap Fund Direct Growth",
+                            "isin": "INF111111111",
+                            "quantity": "100.0000",
+                            "current_value": "1000",
+                        },
+                        {
+                            "id": 2,
+                            "source_system": "Paytm_PDF",
+                            "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund",
+                            "instrument_name": "Alpha Flexi Cap Direct Plan-Growth",
+                            "isin": None,
+                            "quantity": "100.0000",
+                            "current_value": "1000",
+                        },
+                        {
+                            "id": 3,
+                            "source_system": "Paytm_PDF",
+                            "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund",
+                            "instrument_name": "Beta Mid Cap Direct Plan-Growth",
+                            "isin": None,
+                            "quantity": "50.0000",
+                            "current_value": "600",
+                        },
+                        {
+                            "id": 4,
+                            "source_system": "Paytm_PDF",
+                            "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund",
+                            "instrument_name": "Alpha Flexi Cap Direct Plan-Growth",
+                            "isin": None,
+                            "quantity": "40.0000",
+                            "current_value": "400",
+                        },
+                    ]
+                )
+            raise AssertionError(f"Unexpected query: {sql}")
+
+    rows, used_fallback, dt = load_current_holdings(_ConnWithOverlap(), user_id=1)
+    assert [r["id"] for r in rows] == [1, 3, 4]
+    assert used_fallback is False
+    assert dt is None
+
+    # Case 2b: Real-world naming differences, abbreviations, compounds, folio enrichment,
+    # variant safety (Direct vs Regular, Growth vs IDCW), and distinct scheme safety
+    class _ConnRealWorldMf:
+        def execute(self, sql, params=None):
+            if "FROM consolidated_transactions" in sql:
+                return _Cur(
+                    rows=[
+                        {"instrument_name": "Gamma Index Direct-Growth", "folio_no": "7777777/01"},
+                        {"instrument_name": "Delta Large Cap Direct Plan-Growth", "folio_no": "8888888/02"},
+                    ]
+                )
+            if "source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')" in sql:
+                return _Cur(
+                    rows=[
+                        # Abbreviations + compounds + &/and
+                        {
+                            "id": 101, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "1001/01",
+                            "instrument_name": "ICICI Prudential Bluechip Fund Direct Growth",
+                            "quantity": "120.5000", "current_value": "12000",
+                        },
+                        {
+                            "id": 201, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "ICICI Pru Blue Chip Direct Plan-Growth",
+                            "quantity": "120.5000", "current_value": "12000",
+                        },
+                        {
+                            "id": 102, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "1002/01",
+                            "instrument_name": "Aditya Birla Sun Life Midcap Fund Direct Growth",
+                            "quantity": "80.0000", "current_value": "8000",
+                        },
+                        {
+                            "id": 202, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "ABSL Mid-Cap Direct-Growth",
+                            "quantity": "80.0000", "current_value": "8000",
+                        },
+                        # Enriched folio matches even with truncated name
+                        {
+                            "id": 103, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "7777777/09",
+                            "instrument_name": "Gamma Nifty 50 Index Fund Direct Growth",
+                            "quantity": "40.0000", "current_value": "4000",
+                        },
+                        {
+                            "id": 203, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "Gamma Index Direct-Growth",
+                            "quantity": "40.2000", "current_value": "4020",
+                        },
+                        # Conflicting folio -> MUST KEEP both
+                        {
+                            "id": 104, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "9999999/01",
+                            "instrument_name": "Delta Large Cap Fund Direct Growth",
+                            "quantity": "25.0000", "current_value": "2500",
+                        },
+                        {
+                            "id": 204, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "Delta Large Cap Direct Plan-Growth",
+                            "quantity": "25.0000", "current_value": "2500",
+                        },
+                        # Variant conflict (Direct vs Regular) -> MUST KEEP both
+                        {
+                            "id": 105, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "5001/01",
+                            "instrument_name": "Omega Value Fund Regular Growth",
+                            "quantity": "30.0000", "current_value": "3000",
+                        },
+                        {
+                            "id": 205, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "Omega Value Direct Plan-Growth",
+                            "quantity": "30.0000", "current_value": "3000",
+                        },
+                        # Groww-native (non-External) MF with same scheme name -> MUST KEEP both
+                        {
+                            "id": 106, "source_system": "Groww", "source_platform": "Groww",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "6001/01",
+                            "instrument_name": "Zeta Small Cap Fund Direct Growth",
+                            "quantity": "10.0000", "current_value": "1000",
+                        },
+                        {
+                            "id": 206, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "Zeta Smallcap Direct Plan-Growth",
+                            "quantity": "10.0000", "current_value": "1000",
+                        },
+                        # Same AMC different cap fund -> MUST KEEP both
+                        {
+                            "id": 107, "source_system": "Groww", "source_platform": "External",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": "7001/01",
+                            "instrument_name": "Nova Small Cap Fund Direct Growth",
+                            "quantity": "15.0000", "current_value": "1500",
+                        },
+                        {
+                            "id": 207, "source_system": "Paytm_PDF", "source_platform": "Paytm Money",
+                            "asset_class": "Mutual Fund", "isin": None, "folio_no": None,
+                            "instrument_name": "Nova Mid Cap Direct Plan-Growth",
+                            "quantity": "15.0000", "current_value": "1500",
+                        },
+                    ]
+                )
+            raise AssertionError(f"Unexpected query: {sql}")
+
+    rows, used_fallback, dt = load_current_holdings(_ConnRealWorldMf(), user_id=1)
+    kept_ids = {r["id"] for r in rows}
+    # 201, 202, 203 deduplicated; 204 (different folio), 205 (Direct vs Regular),
+    # 206 (Groww-native), 207 (Small vs Mid) all preserved
+    assert kept_ids == {101, 102, 103, 104, 105, 106, 107, 204, 205, 206, 207}
+    assert used_fallback is False
+    assert dt is None
+
+    # Case 3: No primary holdings -> falls back ONLY to latest CDSL_CAS as_of_date
     class _ConnCdslOnly:
         def execute(self, sql, params=None):
-            if "source_system IN ('Groww', 'Zerodha')" in sql:
+            if "source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')" in sql:
                 return _Cur(rows=[])
             if "SELECT MAX(as_of_date)" in sql:
                 return _Cur(one={"latest_dt": "2026-11-30"})
@@ -268,7 +452,7 @@ def test_load_overview_holdings_cdsl_fallback_without_duplication():
                 return _Cur(rows=[{"id": 10, "source_system": "CDSL_CAS", "as_of_date": "2026-11-30"}])
             raise AssertionError(f"Unexpected query: {sql}")
 
-    rows, used_fallback, dt = _load_overview_holdings(_ConnCdslOnly(), user_id=1)
+    rows, used_fallback, dt = load_current_holdings(_ConnCdslOnly(), user_id=1)
     assert len(rows) == 1
     assert rows[0]["id"] == 10
     assert used_fallback is True

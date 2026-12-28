@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date, datetime
+from decimal import Decimal
 import json
 from typing import Any, Dict, List, Optional
 
 from app.analytics import compute_xirr, get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
-from app.foundation import get_consolidated_summary
+from app.foundation import get_consolidated_summary, load_current_holdings
 from app.fx_rates import get_fx_resolver
 from app.income_analytics import get_dividend_analytics
 
@@ -324,18 +325,10 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
     dividends = get_dividend_analytics(conn, user_id=user_id)
     epf = get_epf_summary(user_id=user_id).get("summary") or {}
 
-    # India holdings invested vs current
-    in_row = conn.execute(
-        """
-        SELECT COALESCE(SUM(invested_value), 0) AS inv,
-               COALESCE(SUM(current_value), 0) AS cur
-        FROM consolidated_holdings
-        WHERE user_id = ? AND market = 'IN' AND source_system IN ('Groww', 'Paytm_PDF', 'Zerodha')
-        """,
-        (user_id,),
-    ).fetchone()
-    in_inv = float(in_row["inv"] or 0) if in_row else 0.0
-    in_cur = float(in_row["cur"] or 0) if in_row else 0.0
+    # India holdings invested vs current (unified via load_current_holdings)
+    in_holdings, _, _ = load_current_holdings(conn, user_id)
+    in_inv = float(sum((Decimal(str(h.get("invested_value") or 0)) for h in in_holdings), Decimal("0")))
+    in_cur = float(sum((Decimal(str(h.get("current_value") or 0)) for h in in_holdings), Decimal("0")))
     in_gain = in_cur - in_inv
 
     # US lots: separate brokerage cost vs RSU/ESPP cost + FX impact
@@ -387,8 +380,10 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
     us_fx_impact_inr = us_cost_inr_at_cur_fx - us_cost_inr_at_acq
     us_price_appreciation_inr = us_mkt_inr - us_cost_inr_at_cur_fx
 
+    epf_net_bal = float(epf.get("net_epf_balance") or 0)
     epf_contrib = float(epf.get("total_ee_contrib") or 0) + float(epf.get("total_er_contrib") or 0)
     epf_interest = float(epf.get("total_interest") or 0)
+    epf_adjustment = round(epf_net_bal - (epf_contrib + epf_interest), 2)
     div_net_inr = float((dividends.get("summary") or {}).get("total_net_inr") or 0)
     bs_assets_inr = float(totals.get("balance_sheet_assets_inr") or 0)
 
@@ -401,14 +396,34 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
         {"component": "US Currency (FX) Appreciation", "amount_inr": round(us_fx_impact_inr, 2), "category": "FX"},
         {"component": "EPF Contributions (EE + ER)", "amount_inr": round(epf_contrib, 2), "category": "CONTRIBUTION"},
         {"component": "EPF Interest Earned", "amount_inr": round(epf_interest, 2), "category": "INCOME"},
-        {"component": "Net Dividends (India + US)", "amount_inr": round(div_net_inr, 2), "category": "INCOME"},
         {"component": "Other Balance Sheet Assets", "amount_inr": round(bs_assets_inr, 2), "category": "OTHER_ASSETS"},
+    ]
+    if abs(epf_adjustment) >= 0.01:
+        components.insert(
+            8,
+            {
+                "component": "EPF Withdrawals / Adjustments",
+                "amount_inr": epf_adjustment,
+                "category": "ADJUSTMENT",
+            },
+        )
+    components_total_inr = round(sum(c["amount_inr"] for c in components), 2)
+    memo_items = [
+        {
+            "component": "Net Dividends (India + US)",
+            "amount_inr": round(div_net_inr, 2),
+            "category": "INCOME",
+            "note": "Cumulative cashflow income; excluded from gross asset attribution to avoid double-counting.",
+        }
     ]
 
     return {
         "gross_assets_inr": totals["gross_assets_inr"],
+        "components_total_inr": components_total_inr,
         "total_liabilities_inr": totals["total_liabilities_inr"],
         "net_worth_inr": totals["net_worth_inr"],
+        "net_dividends_inr": round(div_net_inr, 2),
         "us_xirr_pct": us_xirr,
         "components": components,
+        "memo_items": memo_items,
     }

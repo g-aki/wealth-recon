@@ -9,6 +9,7 @@ from app.foundation import (
     get_consolidated_summary,
     list_historical_prices,
     list_instruments,
+    load_current_holdings,
     resolve_user_ids,
     sync_instruments_from_holdings,
     upsert_historical_prices,
@@ -17,55 +18,11 @@ from app.foundation import (
 router = APIRouter()
 
 
-def _load_overview_holdings(conn, user_id: int) -> tuple[list[dict], bool, Optional[str]]:
-    """Return primary broker holdings, or latest CDSL_CAS snapshot if no primary holdings exist."""
-    primary = conn.execute(
-        """
-        SELECT * FROM consolidated_holdings
-        WHERE user_id = ?
-          AND (
-            source_system IN ('Groww', 'Zerodha')
-            OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
-          )
-        """,
-        (user_id,),
-    ).fetchall()
-    if primary:
-        return primary, False, None
-
-    latest_row = conn.execute(
-        """
-        SELECT MAX(as_of_date) AS latest_dt
-        FROM consolidated_holdings
-        WHERE user_id = ? AND source_system = 'CDSL_CAS' AND as_of_date IS NOT NULL
-        """,
-        (user_id,),
-    ).fetchone()
-    latest_dt = latest_row["latest_dt"] if latest_row and latest_row["latest_dt"] else None
-    if latest_dt:
-        cdsl_rows = conn.execute(
-            """
-            SELECT * FROM consolidated_holdings
-            WHERE user_id = ? AND source_system = 'CDSL_CAS' AND as_of_date = ?
-            """,
-            (user_id, latest_dt),
-        ).fetchall()
-    else:
-        cdsl_rows = conn.execute(
-            """
-            SELECT * FROM consolidated_holdings
-            WHERE user_id = ? AND source_system = 'CDSL_CAS'
-            """,
-            (user_id,),
-        ).fetchall()
-    return cdsl_rows, bool(cdsl_rows), str(latest_dt) if latest_dt else None
-
-
 @router.get("/api/dashboard/summary")
 def dashboard_summary(user_id: int = Query(default=1)):
     conn = get_connection()
     try:
-        holdings, using_cdsl_cas_fallback, cdsl_cas_as_of_date = _load_overview_holdings(conn, user_id)
+        holdings, using_cdsl_cas_fallback, cdsl_cas_as_of_date = load_current_holdings(conn, user_id)
         tx_counts_by_source = {
             r["source_system"]: r["cnt"]
             for r in conn.execute(
@@ -128,9 +85,13 @@ def dashboard_summary(user_id: int = Query(default=1)):
                 zerodha_value += cur
                 zerodha_count += 1
             elif h["source_system"] == "Paytm_PDF":
-                paytm_stocks_invested += inv
-                paytm_stocks_value += cur
-                paytm_stocks_count += 1
+                if h["asset_class"] == "Mutual Fund":
+                    paytm_external_invested += inv
+                    paytm_external_count += 1
+                else:
+                    paytm_stocks_invested += inv
+                    paytm_stocks_value += cur
+                    paytm_stocks_count += 1
             elif h["source_system"] == "CDSL_CAS":
                 pass
             elif h["source_platform"] == "External":
@@ -224,6 +185,7 @@ def list_holdings(
     asset_class: Optional[str] = Query(default=None),
     source_system: Optional[str] = Query(default="Groww"),
     search: Optional[str] = Query(default=None),
+    deduplicated: bool = Query(default=False),
 ):
     conn = get_connection()
     try:
@@ -231,6 +193,38 @@ def list_holdings(
             target_ids = resolve_user_ids(conn, user_id=user_id, user_ids=user_ids)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+        # Compute canonical deduplicated holding IDs from the single backend helper so raw
+        # broker/RTA/CAS views retain every row while Overview/All-Brokers stay deduplicated.
+        current_rows: list[dict] = []
+        current_ids: set[int] = set()
+        for uid in target_ids:
+            u_rows, _, _ = load_current_holdings(conn, uid)
+            for r in u_rows:
+                item = dict(r)
+                item["is_current_holding"] = True
+                current_rows.append(item)
+                if item.get("id") is not None:
+                    current_ids.add(int(item["id"]))
+
+        if deduplicated:
+            filtered = current_rows
+            if source_system and source_system != "All":
+                filtered = [r for r in filtered if r.get("source_system") == source_system]
+            if asset_class and asset_class != "All":
+                filtered = [r for r in filtered if r.get("asset_class") == asset_class]
+            if search:
+                term = search.lower()
+                filtered = [
+                    r
+                    for r in filtered
+                    if term in str(r.get("instrument_name") or "").lower()
+                    or term in str(r.get("isin") or "").lower()
+                    or term in str(r.get("folio_no") or "").lower()
+                ]
+            filtered.sort(key=lambda r: Decimal(str(r.get("current_value") or 0)), reverse=True)
+            return {"items": filtered}
+
         placeholders = ",".join("?" for _ in target_ids)
         query = f"SELECT * FROM consolidated_holdings WHERE user_id IN ({placeholders}) AND market = 'IN'"
         params: list = list(target_ids)
@@ -246,7 +240,12 @@ def list_holdings(
             params.extend([term, term, term])
         query += " ORDER BY current_value DESC"
         rows = conn.execute(query, params).fetchall()
-        return {"items": [dict(r) for r in rows]}
+        items = []
+        for r in rows:
+            item = dict(r)
+            item["is_current_holding"] = item.get("id") is not None and int(item["id"]) in current_ids
+            items.append(item)
+        return {"items": items}
     finally:
         conn.close()
 

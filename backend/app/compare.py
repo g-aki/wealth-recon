@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List
 
 from app.db import get_connection
+from app.foundation import load_current_holdings
 
 
 def _norm_folio(folio: str | None) -> str:
@@ -1021,21 +1022,8 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
     cutoff = (as_of_date - timedelta(days=365)).isoformat()
     conn = get_connection()
     try:
-        # Primary consolidated holdings
-        holdings = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT * FROM consolidated_holdings
-                WHERE user_id = ?
-                  AND (
-                    source_system IN ('Groww', 'Zerodha')
-                    OR (source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF'))
-                  )
-                """,
-                (user_id,),
-            ).fetchall()
-        ]
+        # Unified primary Indian holdings (matches Overview, Balance Sheet, Rebalance, Stress Test)
+        holdings, _, _ = load_current_holdings(conn, user_id)
 
         # 1. Groww Stocks/ETF/Bond FIFO lots
         groww_eq_txs = [
@@ -1099,12 +1087,22 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         ]
         groww_mf_lots = _fifo_lots_with_dates(groww_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
 
+        paytm_mf_txs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_PDF' AND asset_class = 'Mutual Fund' ORDER BY execution_date ASC, id ASC",
+                (user_id,),
+            ).fetchall()
+        ]
+        paytm_mf_lots = _fifo_lots_with_dates(paytm_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
+
         def _empty_bucket() -> Dict[str, Decimal]:
             return {
                 "lt_invested": Decimal("0"),
                 "lt_current": Decimal("0"),
                 "st_invested": Decimal("0"),
                 "st_current": Decimal("0"),
+                "unclassified_invested": Decimal("0"),
                 "unclassified_current": Decimal("0"),
             }
 
@@ -1134,14 +1132,14 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                     lots = z_lots
                 elif zerodha_earliest_date:
                     lots = deque([[qty, inv / qty if qty > 0 else Decimal("0"), zerodha_earliest_date]])
-            elif h["source_system"] == "Paytm_PDF":
+            elif h["source_system"] == "Paytm_PDF" and h["asset_class"] != "Mutual Fund":
                 lots = paytm_eq_lots.get(h.get("isin") or "", deque())
             elif h["asset_class"] != "Mutual Fund":
                 lots = groww_eq_lots.get(h.get("isin") or "", deque())
             else:
                 # Mutual Fund: try matching CAMS_PDF transactions in same folio first
                 folio = _norm_folio(h.get("folio_no"))
-                folio_txs = cams_mf_by_folio.get(folio, [])
+                folio_txs = cams_mf_by_folio.get(folio, []) if folio else []
                 if folio_txs:
                     h_words = set(_norm_name(h["instrument_name"]).split())
                     # Group folio_txs by instrument_name and pick best name match
@@ -1155,6 +1153,8 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                     lots = _fifo_lots_with_dates(by_name[best_name], lambda t: t["instrument_name"]).get(
                         best_name, deque()
                     )
+                if not lots and h["source_system"] == "Paytm_PDF":
+                    lots = paytm_mf_lots.get(_norm_name(h["instrument_name"]), deque())
                 if not lots:
                     lots = groww_mf_lots.get(_norm_name(h["instrument_name"]), deque())
 
@@ -1186,14 +1186,17 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                 if abs(matched_qty - qty) <= Decimal("0.5"):
                     lt_inv = (inv * lt_ratio).quantize(Decimal("0.01"))
                     st_inv = (inv - lt_inv).quantize(Decimal("0.01"))
+                    unclass_inv = Decimal("0")
                 else:
                     lt_inv = lt_cost.quantize(Decimal("0.01"))
                     st_inv = st_cost.quantize(Decimal("0.01"))
+                    unclass_inv = (inv - lt_inv - st_inv).quantize(Decimal("0.01"))
             else:
                 lt_cur = Decimal("0")
                 st_cur = Decimal("0")
                 lt_inv = Decimal("0")
                 st_inv = Decimal("0")
+                unclass_inv = inv
                 unclass_cur = cur
 
             for bkey in ("All", plat):
@@ -1201,6 +1204,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                 totals[bkey]["lt_current"] += lt_cur
                 totals[bkey]["st_invested"] += st_inv
                 totals[bkey]["st_current"] += st_cur
+                totals[bkey]["unclassified_invested"] += unclass_inv
                 totals[bkey]["unclassified_current"] += unclass_cur
 
             items.append(
@@ -1214,7 +1218,9 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                     "st_invested": float(st_inv),
                     "st_current": float(st_cur),
                     "st_pnl": float((st_cur - st_inv).quantize(Decimal("0.01"))),
+                    "unclassified_invested": float(unclass_inv),
                     "unclassified_current": float(unclass_cur),
+                    "unclassified_pnl": float((unclass_cur - unclass_inv).quantize(Decimal("0.01"))),
                 }
             )
 
@@ -1233,7 +1239,9 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                 "st_pct": float((b["st_current"] / tot_cur * Decimal("100")).quantize(Decimal("0.01")))
                 if tot_cur > 0
                 else 0.0,
+                "unclassified_invested": float(b["unclassified_invested"]),
                 "unclassified_current": float(b["unclassified_current"]),
+                "unclassified_pnl": float((b["unclassified_current"] - b["unclassified_invested"]).quantize(Decimal("0.01"))),
             }
 
         return {

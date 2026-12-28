@@ -15,7 +15,10 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import AssetAllocationSection, { computePlatformAllocation } from "../components/AssetAllocationSection";
+import AssetAllocationSection, {
+  computePlatformAllocation,
+  getCurrentHoldings,
+} from "../components/AssetAllocationSection";
 import ExportCsvButton from "../components/ExportCsvButton";
 import HoldingHorizonCard from "../components/HoldingHorizonCard";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
@@ -80,33 +83,16 @@ export default function OverviewPage({
 
   const platformAllocation = useMemo(() => computePlatformAllocation(holdings), [holdings]);
 
-  const isPrimaryHolding = (h: Holding) =>
-    h.source_system === "Groww" ||
-    h.source_system === "Zerodha" ||
-    (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
+  const currentHoldings = useMemo(() => getCurrentHoldings(holdings), [holdings]);
+  const hasPrimaryHoldings = useMemo(
+    () => currentHoldings.some((h) => h.source_system !== "CDSL_CAS"),
+    [currentHoldings]
+  );
 
-  const hasPrimaryHoldings = useMemo(() => holdings.some(isPrimaryHolding), [holdings]);
-  const latestCdslAsOfDate = useMemo(() => {
-    if (hasPrimaryHoldings) return null;
-    return (
-      holdings
-        .filter((h) => h.source_system === "CDSL_CAS" && h.as_of_date)
-        .map((h) => String(h.as_of_date))
-        .sort()
-        .pop() ?? null
-    );
-  }, [holdings, hasPrimaryHoldings]);
-
-  // Deduplicated primary consolidated holdings (Groww all + Paytm Demat Equity/ETF + Zerodha),
+  // Deduplicated canonical current holdings (mirrors backend load_current_holdings),
   // falling back to the latest CDSL_CAS snapshot only when no primary broker holdings exist.
   const consolidatedHoldings = useMemo(() => {
-    return holdings.filter((h) => {
-      if (hasPrimaryHoldings) {
-        if (!isPrimaryHolding(h)) return false;
-      } else {
-        if (h.source_system !== "CDSL_CAS") return false;
-        if (latestCdslAsOfDate && String(h.as_of_date ?? "") !== latestCdslAsOfDate) return false;
-      }
+    return currentHoldings.filter((h) => {
       if (assetFilter.length > 0 && !assetFilter.includes(h.asset_class)) return false;
       if (hasPrimaryHoldings) {
         const plat =
@@ -124,7 +110,7 @@ export default function OverviewPage({
       }
       return true;
     });
-  }, [holdings, hasPrimaryHoldings, latestCdslAsOfDate, assetFilter, platformFilter, search]);
+  }, [currentHoldings, hasPrimaryHoldings, assetFilter, platformFilter, search]);
 
   const holdingsPager = usePagination(consolidatedHoldings, 25);
 

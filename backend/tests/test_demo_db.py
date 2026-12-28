@@ -87,11 +87,11 @@ def test_demo_reset_and_header_routing_real_postgres(monkeypatch):
     ov = client.get(f"/api/dashboard/summary?user_id={uid}", headers={"X-DB-Mode": "demo"})
     assert ov.status_code == 200
     assert ov.headers["X-DB-Mode-Active"] == "demo"
-    assert ov.json()["kpis"]["current_value"] == 475000.0
+    assert ov.json()["kpis"]["current_value"] == 535000.0
 
     bs = client.get(f"/api/balance-sheet/summary?user_id={uid}", headers={"X-DB-Mode": "demo"})
     assert bs.status_code == 200
-    assert bs.json()["totals"]["net_worth_inr"] == 2743400.0
+    assert bs.json()["totals"]["net_worth_inr"] == 2803400.0
 
     # Clean up demo pool and restore real FX seed for other PG tests
     tok = db_mod.set_db_mode("demo")

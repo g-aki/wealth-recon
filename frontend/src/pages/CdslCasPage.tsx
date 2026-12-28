@@ -15,15 +15,39 @@ interface CdslCasPageProps {
 export default function CdslCasPage({ holdings, transactions }: CdslCasPageProps) {
   const [search, setSearch] = useState("");
   const [assetFilter, setAssetFilter] = useState<string[]>([]);
+  const [selectedDate, setSelectedDate] = useState<string>("");
   const [holdingsExpanded, setHoldingsExpanded] = useState(true);
   const [txExpanded, setTxExpanded] = useState(false);
 
-  const casHoldings = useMemo(
+  const allCasActive = useMemo(
     () =>
       holdings.filter(
         (h) => h.source_system === "CDSL_CAS" && Number(h.quantity || 0) > 0
       ),
     [holdings]
+  );
+
+  const snapshotDates = useMemo(
+    () =>
+      Array.from(
+        new Set(allCasActive.map((h) => String(h.as_of_date ?? "")).filter(Boolean))
+      )
+        .sort()
+        .reverse(),
+    [allCasActive]
+  );
+
+  const activeDate =
+    selectedDate && snapshotDates.includes(selectedDate)
+      ? selectedDate
+      : snapshotDates[0] ?? "";
+
+  const casHoldings = useMemo(
+    () =>
+      activeDate
+        ? allCasActive.filter((h) => String(h.as_of_date ?? "") === activeDate)
+        : allCasActive,
+    [allCasActive, activeDate]
   );
 
   const casTransactions = useMemo(
@@ -66,7 +90,9 @@ export default function CdslCasPage({ holdings, transactions }: CdslCasPageProps
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="text-xs uppercase text-slate-400">CDSL CAS Valuation</div>
           <div className="mt-2 text-2xl font-bold text-white">{fmtINR(totalValue)}</div>
-          <div className="mt-1 text-xs text-slate-400">Depository snapshot value</div>
+          <div className="mt-1 text-xs text-slate-400">
+            {activeDate ? `Snapshot as of ${activeDate}` : "Depository snapshot value"}
+          </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="text-xs uppercase text-slate-400">Active Depository Holdings</div>
@@ -104,6 +130,20 @@ export default function CdslCasPage({ holdings, transactions }: CdslCasPageProps
                 className="rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
               />
             </div>
+            {snapshotDates.length > 1 && (
+              <select
+                value={activeDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                aria-label="CDSL CAS snapshot date"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none"
+              >
+                {snapshotDates.map((d) => (
+                  <option key={d} value={d}>
+                    Snapshot: {d}
+                  </option>
+                ))}
+              </select>
+            )}
             <MultiSelectDropdown
               label="Asset"
               options={allAssets.map((a) => ({ value: a, label: a }))}

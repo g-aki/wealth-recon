@@ -63,6 +63,7 @@ export interface Holding {
   unrealized_pnl: string;
   xirr_pct: string | null;
   as_of_date: string | null;
+  is_current_holding?: boolean;
 }
 
 export interface Transaction {

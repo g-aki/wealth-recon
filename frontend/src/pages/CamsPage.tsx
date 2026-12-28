@@ -19,14 +19,24 @@ export default function CamsPage({ holdings, transactions }: CamsPageProps) {
   const [txTypeFilter, setTxTypeFilter] = useState<string[]>(["BUY", "SELL"]);
   const [search, setSearch] = useState("");
 
-  const pdfHoldings = useMemo(
-    () => holdings.filter((h) => h.source_system === "CAMS_PDF"),
-    [holdings]
-  );
-  const xlsHoldings = useMemo(
-    () => holdings.filter((h) => h.source_system === "CAMS_XLS"),
-    [holdings]
-  );
+  const pdfHoldings = useMemo(() => {
+    const all = holdings.filter((h) => h.source_system === "CAMS_PDF");
+    const dates = all
+      .map((h) => String(h.as_of_date ?? ""))
+      .filter(Boolean)
+      .sort();
+    const latest = dates.pop() ?? "";
+    return latest ? all.filter((h) => String(h.as_of_date ?? "") === latest) : all;
+  }, [holdings]);
+  const xlsHoldings = useMemo(() => {
+    const all = holdings.filter((h) => h.source_system === "CAMS_XLS");
+    const dates = all
+      .map((h) => String(h.as_of_date ?? ""))
+      .filter(Boolean)
+      .sort();
+    const latest = dates.pop() ?? "";
+    return latest ? all.filter((h) => String(h.as_of_date ?? "") === latest) : all;
+  }, [holdings]);
   const pdfTxs = useMemo(
     () => transactions.filter((t) => t.source_system === "CAMS_PDF"),
     [transactions]

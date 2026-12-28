@@ -90,7 +90,7 @@ def synthetic_user():
 def test_synthetic_portfolio_matches_hand_checked_page_totals(synthetic_user):
     client = TestClient(app, base_url="http://127.0.0.1")
 
-    # 1. Overview (excludes Paytm MF)
+    # 1. Overview (unified via load_current_holdings — includes Paytm MF)
     ov = client.get(f"/api/dashboard/summary?user_id={synthetic_user}")
     assert ov.status_code == 200
     kpis = ov.json()["kpis"]
@@ -99,6 +99,10 @@ def test_synthetic_portfolio_matches_hand_checked_page_totals(synthetic_user):
     assert kpis["unrealized_pnl"] == EXPECTED["overview_pnl_inr"]
     assert kpis["groww_cash_balance"] == EXPECTED["groww_idle_cash_inr"]
     assert kpis["paytm_cash_balance"] == EXPECTED["paytm_idle_cash_inr"]
+    assert kpis["paytm_external_count"] == 1
+    assert kpis["paytm_external_invested"] == 40000.0
+    assert kpis["paytm_stocks_count"] == 1
+    assert kpis["paytm_stocks_invested"] == 50000.0
 
     # 2. Dividends (India + US + WHT refund)
     div = client.get(f"/api/analytics/dividends?user_id={synthetic_user}")
@@ -191,18 +195,100 @@ def _fetch_cross_page_gross_assets(user_id: int) -> dict[str, float]:
     }
 
 
-def test_cross_page_c9_gap_is_exact_paytm_mf_amount(synthetic_user):
+def test_cross_page_c9_gap_is_resolved(synthetic_user):
     totals = _fetch_cross_page_gross_assets(synthetic_user)
     assert totals["overview_composed"] == totals["balance_sheet"]
     assert totals["rebalance"] == totals["stress_test"]
-    assert round(totals["rebalance"] - totals["balance_sheet"], 2) == EXPECTED["paytm_mf_gap_inr"]
-    assert round(totals["stress_test"] - totals["overview_composed"], 2) == EXPECTED["paytm_mf_gap_inr"]
+    assert round(totals["rebalance"] - totals["balance_sheet"], 2) == 0.0
+    assert round(totals["stress_test"] - totals["overview_composed"], 2) == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known C9 / 5.1 #15 gap: Overview and Balance Sheet omit Paytm_PDF Mutual Fund (60,000 INR)",
-)
 def test_all_pages_report_identical_gross_assets(synthetic_user):
     totals = _fetch_cross_page_gross_assets(synthetic_user)
     assert len(set(totals.values())) == 1, f"Cross-page gross asset mismatch: {totals}"
+    assert totals["balance_sheet"] == EXPECTED["bs_gross_assets_inr"]
+
+
+def test_b1_to_b6_and_demo_seed_consistency(synthetic_user):
+    from datetime import date, timedelta
+
+    client = TestClient(app, base_url="http://127.0.0.1")
+    expected_lt_buy = (date.today() - timedelta(days=500)).isoformat()
+
+    # B1 & B5: /api/holdings?source_system=All preserves raw per-source rows for broker/RTA/CAS tabs
+    # while marking canonical deduplicated rows with is_current_holding=True.
+    hl_all_raw = client.get(f"/api/holdings?user_id={synthetic_user}&source_system=All")
+    assert hl_all_raw.status_code == 200
+    raw_items = hl_all_raw.json()["items"]
+    assert {r["source_system"] for r in raw_items} == {"Groww", "Zerodha", "Paytm_PDF", "CAMS_PDF", "CDSL_CAS"}
+    canonical_from_raw = [r for r in raw_items if r["is_current_holding"]]
+    assert len(canonical_from_raw) == 4
+    assert sum(float(r["current_value"]) for r in canonical_from_raw) == EXPECTED["india_all_current_inr"]
+    assert {r["source_system"] for r in canonical_from_raw} == {"Groww", "Zerodha", "Paytm_PDF"}
+    # Explicit deduplicated=true returns only canonical rows
+    hl_dedup = client.get(f"/api/holdings?user_id={synthetic_user}&source_system=All&deduplicated=true")
+    assert hl_dedup.status_code == 200
+    items = hl_dedup.json()["items"]
+    assert len(items) == 4
+    assert sum(float(r["current_value"]) for r in items) == EXPECTED["india_all_current_inr"]
+    assert {r["source_system"] for r in items} == {"Groww", "Zerodha", "Paytm_PDF"}
+    # Explicit source_system filters still return raw per-source rows (incl. Paytm MF, CAMS, CDSL CAS)
+    hl_paytm = client.get(f"/api/holdings?user_id={synthetic_user}&source_system=Paytm_PDF").json()["items"]
+    assert {r["asset_class"] for r in hl_paytm} == {"Equity", "Mutual Fund"}
+    hl_cas = client.get(f"/api/holdings?user_id={synthetic_user}&source_system=CDSL_CAS").json()["items"]
+    assert len(hl_cas) == 2
+    assert all(r["is_current_holding"] is False for r in hl_cas)
+
+    # B2: Tax simulation is internally consistent (classified + unclassified + US losses == total)
+    ts = client.get(f"/api/intelligence/tax-simulation?user_id={synthetic_user}").json()["summary"]
+    parts = (
+        ts["india_lt_unrealized_gain_inr"]
+        + ts["india_st_unrealized_gain_inr"]
+        + ts["india_unclassified_unrealized_pnl_inr"]
+        + ts["us_lt_unrealized_gain_inr"]
+        + ts["us_st_unrealized_gain_inr"]
+        + ts["us_unrealized_loss_inr"]
+    )
+    assert round(parts, 2) == ts["total_unrealized_pnl_inr"]
+
+    # B3: Wealth attribution components reconcile exactly to gross_assets_inr (dividends in memo_items)
+    attr = client.get(f"/api/analytics/attribution?user_id={synthetic_user}").json()
+    assert attr["gross_assets_inr"] == EXPECTED["bs_gross_assets_inr"]
+    assert attr["components_total_inr"] == attr["gross_assets_inr"]
+    assert round(sum(c["amount_inr"] for c in attr["components"]), 2) == attr["gross_assets_inr"]
+    assert attr["net_dividends_inr"] == EXPECTED["div_total_net_inr"]
+    assert attr["memo_items"][0]["amount_inr"] == EXPECTED["div_total_net_inr"]
+
+    # B1, B4, B6 & D1: XIRR includes Paytm MF, skips DIVIDEND for first_buy_date, realistic ledger XIRR
+    xirr = client.get(f"/api/analytics/xirr?user_id={synthetic_user}").json()
+    assert xirr["portfolio_in"]["current_value"] == EXPECTED["india_all_current_inr"]
+    assert xirr["portfolio_in"]["invested"] == EXPECTED["overview_invested_inr"]
+    groww_row = next(h for h in xirr["holdings"] if h["instrument_name"] == "SYNTH GROWW CO")
+    assert groww_row["first_buy_date"] == expected_lt_buy
+    assert groww_row["days_held"] == 500
+    paytm_mf_row = next(h for h in xirr["holdings"] if h["instrument_name"] == "SYNTH PAYTM MF")
+    assert paytm_mf_row["first_buy_date"] == expected_lt_buy
+    assert xirr["by_platform_in"]["Groww"]["ledger_xirr_pct"] < 100.0
+    assert xirr["by_platform_in"]["Paytm Money"]["ledger_xirr_pct"] < 100.0
+
+    # B1: Cashflow Leg 3 & Holding Horizon include Paytm MF
+    cf = client.get(f"/api/audit/cashflow-reconciliation?user_id={synthetic_user}").json()
+    assert cf["leg3_holdings"]["total_current_value"] == EXPECTED["india_all_current_inr"]
+    assert cf["leg3_holdings"]["total_invested"] == EXPECTED["overview_invested_inr"]
+    assert cf["leg3_holdings"]["portfolio_plus_cash"] == EXPECTED["india_all_current_inr"] + 15000.0
+
+    hz = client.get(f"/api/analytics/holding-horizon?user_id={synthetic_user}").json()["summary"]["All"]
+    assert round(hz["lt_current"] + hz["st_current"] + hz["unclassified_current"], 2) == EXPECTED["india_all_current_inr"]
+    assert hz["unclassified_current"] == 0.0
+
+    # D2: Salary -> RSU reconciliation aligns with US_RSU lot
+    rsu = client.get(f"/api/users/{synthetic_user}/salary/rsu-reconciliation")
+    assert rsu.status_code == 200
+    assert rsu.json()["summary"]["matched"] == 1
+    assert rsu.json()["summary"]["payslip_only"] == 0
+
+    # D3: Paytm MF Audit matches CAMS_PDF mirror
+    pmf = client.get(f"/api/audit/paytm-mf?user_id={synthetic_user}")
+    assert pmf.status_code == 200
+    assert pmf.json()["summary"]["status_counts"]["MATCHED"] == 1
+    assert pmf.json()["summary"]["paytm_confirmed_in_cams"] == 1

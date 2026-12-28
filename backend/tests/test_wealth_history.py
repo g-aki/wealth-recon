@@ -74,3 +74,48 @@ def test_build_monthly_net_worth_custom_fy_range():
     assert len(res["series"]) == 12
     assert res["series"][0]["month"] == "2025-04"
     assert res["series"][-1]["month"] == "2026-03"
+
+
+def test_performance_attribution_includes_epf_withdrawal_adjustment(monkeypatch):
+    from app import wealth_history as wh
+
+    class _FakeRes:
+        def fetchall(self):
+            return []
+
+    class _FakeConn:
+        def execute(self, _sql, _params=()):
+            return _FakeRes()
+
+    monkeypatch.setattr(
+        wh,
+        "get_balance_sheet_summary",
+        lambda conn, user_id: {
+            "totals": {
+                "gross_assets_inr": 176359.0,  # 200,000 contrib+int - 23,641 withdrawal/adjustment
+                "total_liabilities_inr": 0.0,
+                "net_worth_inr": 176359.0,
+                "balance_sheet_assets_inr": 0.0,
+            }
+        },
+    )
+    monkeypatch.setattr(wh, "get_dividend_analytics", lambda conn, user_id: {"summary": {"total_net_inr": 0.0}})
+    monkeypatch.setattr(
+        wh,
+        "get_epf_summary",
+        lambda user_id: {
+            "summary": {
+                "total_ee_contrib": 100000.0,
+                "total_er_contrib": 80000.0,
+                "total_interest": 20000.0,
+                "net_epf_balance": 176359.0,
+            }
+        },
+    )
+    monkeypatch.setattr(wh, "load_current_holdings", lambda conn, user_id: ([], False, None))
+
+    res = wh.get_performance_attribution(_FakeConn(), user_id=1)
+    assert res["components_total_inr"] == res["gross_assets_inr"]
+    assert round(sum(c["amount_inr"] for c in res["components"]), 2) == res["gross_assets_inr"]
+    adj = next(c for c in res["components"] if c["category"] == "ADJUSTMENT")
+    assert adj["amount_inr"] == -23641.0

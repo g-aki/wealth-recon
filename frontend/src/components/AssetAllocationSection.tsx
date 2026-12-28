@@ -44,34 +44,40 @@ export function computeAllocation(holdings: Holding[]): AssetAllocation[] {
     }));
 }
 
+export function getCurrentHoldings(holdings: Holding[]): Holding[] {
+  if (holdings.some((h) => typeof h.is_current_holding === "boolean")) {
+    return holdings.filter((h) => h.is_current_holding === true);
+  }
+  const isPrimary = (h: Holding) =>
+    h.source_system === "Groww" ||
+    h.source_system === "Zerodha" ||
+    h.source_system === "Paytm_PDF";
+
+  const hasPrimary = holdings.some(isPrimary);
+  if (hasPrimary) {
+    return holdings.filter(isPrimary);
+  }
+  const latestCdslDate =
+    holdings
+      .filter((h) => h.source_system === "CDSL_CAS" && h.as_of_date)
+      .map((h) => String(h.as_of_date))
+      .sort()
+      .pop() ?? null;
+  return holdings.filter(
+    (h) =>
+      h.source_system === "CDSL_CAS" &&
+      (!latestCdslDate || String(h.as_of_date ?? "") === latestCdslDate)
+  );
+}
+
 export function computePlatformAllocation(holdings: Holding[]): AssetAllocation[] {
   const byPlat: Record<
     string,
     { count: number; invested: number; current: number; pnl: number }
   > = {};
 
-  const isPrimary = (h: Holding) =>
-    h.source_system === "Groww" ||
-    h.source_system === "Zerodha" ||
-    (h.source_system === "Paytm_PDF" && (h.asset_class === "Equity" || h.asset_class === "ETF"));
-
-  const hasPrimary = holdings.some(isPrimary);
-  const latestCdslDate = !hasPrimary
-    ? holdings
-        .filter((h) => h.source_system === "CDSL_CAS" && h.as_of_date)
-        .map((h) => String(h.as_of_date))
-        .sort()
-        .pop() ?? null
-    : null;
-
   let totalCurrent = 0;
-  for (const h of holdings) {
-    if (hasPrimary) {
-      if (!isPrimary(h)) continue;
-    } else {
-      if (h.source_system !== "CDSL_CAS") continue;
-      if (latestCdslDate && String(h.as_of_date ?? "") !== latestCdslDate) continue;
-    }
+  for (const h of getCurrentHoldings(holdings)) {
 
     const plat =
       h.source_system === "CDSL_CAS"

@@ -9,15 +9,15 @@ USD_INR_RATE = 84.0
 
 EXPECTED: Dict[str, Any] = {
     "fx_rate": USD_INR_RATE,
-    # Overview (excludes Paytm_PDF Mutual Fund — known C9 gap!)
-    "overview_invested_inr": 350000.0,
-    "overview_current_inr": 475000.0,
-    "overview_pnl_inr": 125000.0,
+    # Overview (unified via load_current_holdings — includes Paytm_PDF Mutual Fund)
+    "overview_invested_inr": 390000.0,
+    "overview_current_inr": 535000.0,
+    "overview_pnl_inr": 145000.0,
     "groww_idle_cash_inr": 10000.0,
     "paytm_idle_cash_inr": 5000.0,
     # Full Indian holdings including Paytm_PDF Mutual Fund (60,000)
     "india_all_current_inr": 535000.0,
-    "paytm_mf_gap_inr": 60000.0,
+    "paytm_mf_gap_inr": 0.0,
     # US stocks at 84.00 INR/USD
     "us_cost_usd": 1500.0,
     "us_market_usd": 2600.0,
@@ -32,8 +32,8 @@ EXPECTED: Dict[str, Any] = {
     # EPF (1 active account: EE 100k + ER 80k + Int 20k = 200k; EPS 15k separate)
     "epf_net_balance_inr": 200000.0,
     "epf_eps_pension_inr": 15000.0,
-    # Tax simulation (India LT 75k < 1.25L -> 0, ST 50k * 20% = 10k; US LT 84k * 12.5% + ST 8.4k * 30% = 13,020)
-    "tax_india_lt_gain_inr": 75000.0,
+    # Tax simulation (India LT 95k incl. Paytm MF < 1.25L -> 0, ST 50k * 20% = 10k; US LT 84k * 12.5% + ST 8.4k * 30% = 13,020)
+    "tax_india_lt_gain_inr": 95000.0,
     "tax_india_st_gain_inr": 50000.0,
     "tax_india_est_inr": 10000.0,
     "tax_us_lt_gain_inr": 84000.0,
@@ -43,9 +43,9 @@ EXPECTED: Dict[str, Any] = {
     "bs_non_market_assets_inr": 2350000.0,
     "bs_liabilities_inr": 500000.0,
     "bs_insurance_coverage_inr": 10000000.0,
-    # Current Balance Sheet totals (uses foundation.get_consolidated_summary which omits Paytm MF)
-    "bs_gross_assets_inr": 3243400.0,  # 475k + 218.4k + 200k + 2,350k
-    "bs_net_worth_inr": 2743400.0,     # 3,243.4k - 500k
+    # Balance Sheet totals (unified via load_current_holdings)
+    "bs_gross_assets_inr": 3303400.0,  # 535k + 218.4k + 200k + 2,350k
+    "bs_net_worth_inr": 2803400.0,     # 3,303.4k - 500k
     # Current Rebalance totals (includes Paytm MF!)
     "rebalance_indian_equity_inr": 535000.0,
     "rebalance_us_equity_inr": 218400.0,
@@ -104,45 +104,60 @@ def seed_synthetic_portfolio(conn, user_id: int) -> None:
             (user_id, sf_id, src, ac, name, isin, sym, plat, qty, avg, inv, cur_p, cur_v, pnl),
         )
 
-    # Matching BUY trades for holding-horizon LT/ST split
+    # Matching BUY trades for holding-horizon LT/ST split (incl. Paytm_PDF MF & matching CAMS_PDF mirror for audit)
     txs = [
-        ("Groww", "Equity", "SYNTH GROWW CO", "INE000000001", "SGRW", "BUY", 100, 1000, 100000, lt_buy_dt, "IN", "INR"),
-        ("Zerodha", "Equity", "SYNTH ZERODHA CO", "INE000000002", "SZRD", "BUY", 200, 1000, 200000, st_buy_dt, "IN", "INR"),
-        ("Paytm_EQ", "Equity", "SYNTH PAYTM EQ", "INE000000003", "SPTM", "BUY", 50, 1000, 50000, lt_buy_dt, "IN", "INR"),
-        # Dividends & withholding (including refund)
-        ("Groww", "Equity", "SYNTH GROWW CO", "INE000000001", "SGRW", "DIVIDEND", 1, 2000, 2000, "2025-07-10", "IN", "INR"),
-        ("US_Fidelity", "Equity", "ACME", None, "ACME", "DIVIDEND", 1, 100, 100, "2025-06-15", "US", "USD"),
-        ("US_Fidelity", "Equity", "ACME", None, "ACME", "TAX_WITHHOLDING", 1, 25, 25, "2025-06-15", "US", "USD"),
-        ("US_Fidelity", "Equity", "ACME", None, "ACME", "TAX_WITHHOLDING", 1, 5, -5, "2025-06-20", "US", "USD"),
+        ("Groww", "Equity", "SYNTH GROWW CO", "INE000000001", "SGRW", None, "BUY", 100, 1000, 100000, lt_buy_dt, "IN", "INR"),
+        ("Zerodha", "Equity", "SYNTH ZERODHA CO", "INE000000002", "SZRD", None, "BUY", 200, 1000, 200000, st_buy_dt, "IN", "INR"),
+        ("Paytm_EQ", "Equity", "SYNTH PAYTM EQ", "INE000000003", "SPTM", None, "BUY", 50, 1000, 50000, lt_buy_dt, "IN", "INR"),
+        ("Paytm_PDF", "Mutual Fund", "SYNTH PAYTM MF", "INF000000004", None, "9000001/01", "BUY", 400, 100, 40000, lt_buy_dt, "IN", "INR"),
+        ("CAMS_PDF", "Mutual Fund", "SYNTH PAYTM MF", "INF000000004", None, "9000001/01", "BUY", 400, 100, 40000, lt_buy_dt, "IN", "INR"),
+        # Dividends & withholding (including refund); IN dividend predates BUY intentionally to verify B6
+        ("Groww", "Equity", "SYNTH GROWW CO", "INE000000001", "SGRW", None, "DIVIDEND", 1, 2000, 2000, "2025-07-10", "IN", "INR"),
+        ("US_Fidelity", "Equity", "ACME", None, "ACME", None, "DIVIDEND", 1, 100, 100, "2025-06-15", "US", "USD"),
+        ("US_Fidelity", "Equity", "ACME", None, "ACME", None, "TAX_WITHHOLDING", 1, 25, 25, "2025-06-15", "US", "USD"),
+        ("US_Fidelity", "Equity", "ACME", None, "ACME", None, "TAX_WITHHOLDING", 1, 5, -5, "2025-06-20", "US", "USD"),
     ]
-    for src, ac, name, isin, sym, tt, qty, up, gross, dt_s, mkt, ccy in txs:
+    for src, ac, name, isin, sym, folio, tt, qty, up, gross, dt_s, mkt, ccy in txs:
         conn.execute(
             """
             INSERT INTO consolidated_transactions (
-                user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
+                user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol, folio_no,
                 transaction_type, quantity, unit_price, gross_amount, execution_date, market, currency
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, sf_id, src, ac, name, isin, sym, tt, qty, up, gross, dt_s, mkt, ccy),
+            (user_id, sf_id, src, ac, name, isin, sym, folio, tt, qty, up, gross, dt_s, mkt, ccy),
         )
 
-    # 2. Broker fund ledgers (idle cash)
+    # Matching CAMS_PDF MF holding (ignored by load_current_holdings; populates Paytm MF Audit -> MATCHED: 1)
     conn.execute(
         """
-        INSERT INTO broker_fund_ledger (
-            user_id, source_file_id, source_platform, transaction_date, transaction_type, narration, debit, credit, balance
-        ) VALUES (?, ?, 'Groww', '2025-07-01', 'DEPOSIT', 'CASH', 0, 10000, 10000)
+        INSERT INTO consolidated_holdings (
+            user_id, source_file_id, source_system, asset_class, instrument_name, isin, folio_no,
+            source_platform, quantity, avg_buy_price, invested_value, current_price, current_value, unrealized_pnl,
+            market, currency
+        ) VALUES (?, ?, 'CAMS_PDF', 'Mutual Fund', 'SYNTH PAYTM MF', 'INF000000004', '9000001/01',
+                  'CAMS', 400, 100, 40000, 150, 60000, 20000, 'IN', 'INR')
         """,
         (user_id, sf_id),
     )
-    conn.execute(
-        """
-        INSERT INTO broker_fund_ledger (
-            user_id, source_file_id, source_platform, transaction_date, transaction_type, narration, debit, credit, balance
-        ) VALUES (?, ?, 'Paytm Money', '2025-07-01', 'DEPOSIT', 'CASH', 0, 5000, 5000)
-        """,
-        (user_id, sf_id),
-    )
+
+    # 2. Broker fund ledgers (deposits funding equity purchases + idle cash on 2025-07-01)
+    for plat, dt_s, ttype, narr, dr, cr, bal in (
+        ("Groww", "2025-06-25", "DEPOSIT", "UPI STOCKS FUNDING", 0, 100000, 100000),
+        ("Groww", "2025-06-25", "SETTLEMENT", "EQUITY SETTLEMENT", 100000, 0, 0),
+        ("Groww", "2025-07-01", "DEPOSIT", "CASH", 0, 10000, 10000),
+        ("Paytm Money", "2025-06-25", "DEPOSIT", "UPI STOCKS FUNDING", 0, 50000, 50000),
+        ("Paytm Money", "2025-06-25", "SETTLEMENT", "EQUITY SETTLEMENT", 50000, 0, 0),
+        ("Paytm Money", "2025-07-01", "DEPOSIT", "CASH", 0, 5000, 5000),
+    ):
+        conn.execute(
+            """
+            INSERT INTO broker_fund_ledger (
+                user_id, source_file_id, source_platform, transaction_date, transaction_type, narration, debit, credit, balance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, sf_id, plat, dt_s, ttype, narr, dr, cr, bal),
+        )
 
     # 3. US stock lots (LT RSU + ST ESPP)
     us_lots = [
@@ -203,13 +218,16 @@ def seed_synthetic_portfolio(conn, user_id: int) -> None:
         """,
         (user_id,),
     ).lastrowid
+    us_lt_date = date.fromisoformat(us_lt_dt)
+    us_lt_pay_dt = f"{us_lt_date.year:04d}-{us_lt_date.month:02d}-28"
     bank_rows = [
-        ("HDFC", "2025-04-30", "NEFT CR SAMPLE CORP SALARY APR", "SAL202504", 0, 150000, 150000, "SALARY", None),
-        ("HDFC", "2025-05-31", "NEFT CR SAMPLE CORP SALARY MAY", "SAL202505", 0, 150000, 300000, "SALARY", None),
-        ("HDFC", "2025-06-30", "NEFT CR SAMPLE CORP SALARY JUN", "SAL202506", 0, 150000, 450000, "SALARY", None),
-        ("HDFC", "2025-07-01", "UPI GROWW DEPOSIT", "GRW202507", 10000, 0, 440000, "BROKER_TRANSFER", "Groww"),
-        ("HDFC", "2025-07-10", "ACH DIV SYNTH GROWW CO", "DIV202507", 0, 2000, 442000, "DIVIDEND", None),
-        ("HDFC", "2025-07-15", "UPI ZERODHA UNMATCHED", "ZRD202507", 5000, 0, 437000, "BROKER_TRANSFER", "Zerodha"),
+        ("HDFC", us_lt_pay_dt, "NEFT CR SAMPLE CORP SALARY RSU", "SALRSU", 0, 150000, 150000, "SALARY", None),
+        ("HDFC", "2025-04-30", "NEFT CR SAMPLE CORP SALARY APR", "SAL202504", 0, 150000, 300000, "SALARY", None),
+        ("HDFC", "2025-05-31", "NEFT CR SAMPLE CORP SALARY MAY", "SAL202505", 0, 150000, 450000, "SALARY", None),
+        ("HDFC", "2025-06-30", "NEFT CR SAMPLE CORP SALARY JUN", "SAL202506", 0, 150000, 600000, "SALARY", None),
+        ("HDFC", "2025-07-01", "UPI GROWW DEPOSIT", "GRW202507", 10000, 0, 590000, "BROKER_TRANSFER", "Groww"),
+        ("HDFC", "2025-07-10", "ACH DIV SYNTH GROWW CO", "DIV202507", 0, 2000, 592000, "DIVIDEND", None),
+        ("HDFC", "2025-07-15", "UPI ZERODHA UNMATCHED", "ZRD202507", 5000, 0, 587000, "BROKER_TRANSFER", "Zerodha"),
     ]
     for bname, bdt, narr, ref, dr, cr, bal, cat, plat in bank_rows:
         conn.execute(
@@ -245,11 +263,11 @@ def seed_synthetic_portfolio(conn, user_id: int) -> None:
             (user_id, cas_sf_id, name, isin, qty, avg, inv, cur_p, cur_v, pnl, today.isoformat()),
         )
 
-    # 8. Salary employer, 3 monthly payslips, and components (populates Salary Analysis + Bank/RSU recon)
+    # 8. Salary employer, 4 monthly payslips (incl. one aligned with US RSU vest month), and components
     sal_sf_id = conn.execute(
         """
         INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed)
-        VALUES (?, 'synthetic_payslips.pdf', '/tmp/synthetic_payslips.pdf', 'salary_payslip', 'hash_synthetic_sal', 3)
+        VALUES (?, 'synthetic_payslips.pdf', '/tmp/synthetic_payslips.pdf', 'salary_payslip', 'hash_synthetic_sal', 4)
         """,
         (user_id,),
     ).lastrowid
@@ -260,10 +278,12 @@ def seed_synthetic_portfolio(conn, user_id: int) -> None:
         """,
         (user_id,),
     ).lastrowid
-    for yr, mo, pay_dt, period in (
-        (2025, 4, "2025-04-30", "2025-04"),
-        (2025, 5, "2025-05-31", "2025-05"),
-        (2025, 6, "2025-06-30", "2025-06"),
+    us_lt_period = f"{us_lt_date.year:04d}-{us_lt_date.month:02d}"
+    for yr, mo, pay_dt, period, has_rsu in (
+        (us_lt_date.year, us_lt_date.month, us_lt_pay_dt, us_lt_period, True),
+        (2025, 4, "2025-04-30", "2025-04", False),
+        (2025, 5, "2025-05-31", "2025-05", False),
+        (2025, 6, "2025-06-30", "2025-06", False),
     ):
         rec_id = conn.execute(
             """
@@ -285,7 +305,7 @@ def seed_synthetic_portfolio(conn, user_id: int) -> None:
             ("Income Tax (TDS)", "TDS", "income_tax", "DEDUCTION", 20400),
             ("Employer PF", "Employer PF", "employer_pf", "EMPLOYER_CONTRIBUTION", 9600),
         ]
-        if mo == 6:
+        if has_rsu:
             comps.append(("RSU Perquisite", "RSU Perquisite", "rsu_perquisite_value", "STATUTORY_SUMMARY", 84000))
         for orig, norm, cat, ctype, amt in comps:
             conn.execute(

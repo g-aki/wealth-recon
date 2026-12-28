@@ -76,6 +76,9 @@ class _FakeResult:
     def fetchall(self):
         return self._rows
 
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
 
 class _FakeConn:
     def __init__(self, in_rows, us_rows):
@@ -196,7 +199,26 @@ def test_tax_harvesting_simulation_below_112a_limit_and_losses(monkeypatch):
     )
 
     conn = _FakeConn(
-        in_rows=[],
+        in_rows=[
+            {
+                "source_system": "Groww",
+                "asset_class": "Equity",
+                "instrument_name": "SYNTH LT CO",
+                "symbol": "SLT",
+                "invested_value": Decimal("100000.00"),
+                "current_value": Decimal("180000.00"),
+                "unrealized_pnl": Decimal("80000.00"),
+            },
+            {
+                "source_system": "Zerodha",
+                "asset_class": "Equity",
+                "instrument_name": "SYNTH ST CO",
+                "symbol": "SST",
+                "invested_value": Decimal("100000.00"),
+                "current_value": Decimal("85000.00"),
+                "unrealized_pnl": Decimal("-15000.00"),
+            },
+        ],
         us_rows=[
             # US LT gain = (2000 - 1000) * 80 = 80,000 INR -> still taxed at 12.5% = 10,000 (no 1.25L exemption!)
             {
@@ -227,8 +249,19 @@ def test_tax_harvesting_simulation_below_112a_limit_and_losses(monkeypatch):
     assert summary["india_lt_unrealized_gain_inr"] == 80000.0
     assert summary["estimated_tax_on_india_gains_inr"] == 0.0
     assert summary["us_lt_unrealized_gain_inr"] == 80000.0
+    assert summary["us_st_unrealized_gain_inr"] == 0.0
+    assert summary["us_unrealized_loss_inr"] == -16000.0
     assert summary["estimated_tax_on_us_gains_inr"] == 10000.0
-    assert summary["harvestable_loss_inr"] == 16000.0
+    assert summary["harvestable_loss_inr"] == 31000.0
+    parts = (
+        summary["india_lt_unrealized_gain_inr"]
+        + summary["india_st_unrealized_gain_inr"]
+        + summary["india_unclassified_unrealized_pnl_inr"]
+        + summary["us_lt_unrealized_gain_inr"]
+        + summary["us_st_unrealized_gain_inr"]
+        + summary["us_unrealized_loss_inr"]
+    )
+    assert round(parts, 2) == summary["total_unrealized_pnl_inr"]
 
 
 def test_tax_harvesting_simulation_survives_horizon_error(monkeypatch, caplog):
