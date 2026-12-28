@@ -3,10 +3,13 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
+import logging
 from typing import Any, Dict, List, Optional
 
 from app.fx_rates import get_fx_resolver
 from app.salary.analytics import indian_fy_label
+
+logger = logging.getLogger(__name__)
 
 
 def _fy_sort_key(fy: str) -> int:
@@ -27,7 +30,8 @@ def reconcile_salary_rsu_with_us_stocks(
     if fx_resolver is None:
         try:
             fx_resolver = get_fx_resolver()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load FX resolver for RSU reconciliation; using default rate %.2f: %s", default_usd_inr, exc)
             fx_resolver = None
 
     rec_map = {int(r["id"]): r for r in records if r.get("id") is not None}
@@ -80,7 +84,8 @@ def reconcile_salary_rsu_with_us_stocks(
         acq_str = str(lot.get("acquired_date") or "")[:10]
         try:
             dt = datetime.strptime(acq_str, "%Y-%m-%d").date()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping US lot with invalid acquired_date %r in RSU reconciliation: %s", acq_str, exc)
             continue
         period = f"{dt.year:04d}-{dt.month:02d}"
         fy = indian_fy_label(dt.year, dt.month)
@@ -89,7 +94,8 @@ def reconcile_salary_rsu_with_us_stocks(
             try:
                 rate_dec, _, _ = fx_resolver.resolve(dt, "tt_buy", Decimal(str(default_usd_inr)))
                 rate = float(rate_dec)
-            except Exception:
+            except Exception as exc:
+                logger.warning("FX resolution failed for US lot acquired on %s; using default %.2f: %s", dt, default_usd_inr, exc)
                 rate = default_usd_inr
 
         cost_usd = float(lot.get("cost_basis") or 0)
@@ -173,8 +179,8 @@ def reconcile_salary_rsu_with_us_stocks(
                     m_tot = (p_dt.year * 12 + (p_dt.month - 1)) - offset
                     oy, om = divmod(m_tot, 12)
                     espp_6m_ded += espp_ded_by_period.get(f"{oy:04d}-{om + 1:02d}", 0.0)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Invalid pay period %r when computing 6-month ESPP deductions: %s", per, exc)
         espp_6m_ded = round(espp_6m_ded, 2)
 
         if p_rsu == 0 and p_espp_tax == 0 and p_rsu_tax == 0 and l_rsu_inr == 0 and l_espp_inr == 0:

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import logging
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -103,7 +106,8 @@ def detect_actual_parser(
             parsed = parser.parse(file_path)
             if _has_records(parsed):
                 return parser, parsed
-        except Exception:
+        except Exception as exc:
+            logger.debug("Parser probe %s failed on %s: %s", parser.platform_name, file_path.name, exc)
             continue
     return None
 
@@ -129,7 +133,8 @@ def resolve_parser(file_path: Path) -> Optional[BasePlatformParser]:
             parsed = parser.parse(file_path)
             if _has_records(parsed):
                 return parser
-        except Exception:
+        except Exception as exc:
+            logger.debug("Parser probe %s failed on %s: %s", parser.platform_name, file_path.name, exc)
             continue
 
     return None

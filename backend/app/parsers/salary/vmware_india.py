@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+import logging
 import re
 from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 from app.parsers.salary.base import (
     BaseSalaryParser,
@@ -243,8 +246,10 @@ class VMware2024Parser(BaseSalaryParser):
             try:
                 dt = datetime.strptime(m_per.group(1), "%b-%Y")
                 month, year, pay_period = dt.month, dt.year, f"{dt.year:04d}-{dt.month:02d}"
-            except ValueError:
-                pass
+            except ValueError as exc:
+                msg = f"Could not parse VMware payslip period {m_per.group(1)!r}: {exc}"
+                logger.warning(msg)
+                warnings.append(msg)
 
         meta = SalaryMetadata(
             employer_name="VMware India",

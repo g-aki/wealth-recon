@@ -3,11 +3,14 @@ from __future__ import annotations
 from collections import deque
 from datetime import date
 from decimal import Decimal
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import get_connection
 from app.privacy import mask_epf_entries_for_output, mask_identifier
+
+logger = logging.getLogger(__name__)
 
 
 def _norm_folio(folio: str | None) -> str:
@@ -695,7 +698,8 @@ def _fy_month_index(fy: str, tx_date: str) -> int:
         m = int(tx_date[5:7])
         fy_start = int(fy[3:7])
         return max(0, min(11, (y - fy_start) * 12 + (m - 4)))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Invalid EPF tx_date %r for %s; defaulting to month index 0: %s", tx_date, fy, exc)
         return 0
 
 

@@ -1,4 +1,5 @@
 import csv
+import logging
 import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -6,6 +7,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from app.parsers.base import BasePlatformParser, ParsedStatement, register_parser
+
+logger = logging.getLogger(__name__)
 
 KNOWN_US_ETFS = {
     "SMH", "QQQ", "SPY", "VOO", "VTI", "IVV", "SOXX", "ARKK",
@@ -455,8 +458,14 @@ class FidelityDividendPdfParser(BasePlatformParser):
                 try:
                     period_start = datetime.strptime(m_period.group(1), "%b-%d-%Y").date().isoformat()
                     period_end = datetime.strptime(m_period.group(2), "%b-%d-%Y").date().isoformat()
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.warning(
+                        "Could not parse Fidelity dividend PDF period (%r, %r) in %s: %s",
+                        m_period.group(1),
+                        m_period.group(2),
+                        file_path.name,
+                        exc,
+                    )
 
             row_seq = 0
             for page in pdf.pages:

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import re
 import shutil
 import uuid
@@ -8,6 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 from app.db import get_connection
 from app.ingest import (
@@ -153,7 +156,14 @@ def _validate_explicit_platform(p: Path, platform: str) -> Optional[Dict[str, An
                 + len(ep.bank_transactions)
                 + len(ep.epf_entries)
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Expected parser %s failed on %s while validating platform %s: %s",
+                expected_parser.platform_name,
+                p.name,
+                platform,
+                exc,
+            )
             expected_count = 0
     if expected_parser is None or expected_count == 0:
         detected = detect_actual_parser(
@@ -189,13 +199,20 @@ async def upload_user_statements(
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     overrides_dict: Dict[str, str] = {}
+    override_warnings: List[str] = []
     if symbol_overrides:
         try:
             parsed_ov = json.loads(symbol_overrides)
             if isinstance(parsed_ov, dict):
                 overrides_dict = {str(k): str(v) for k, v in parsed_ov.items()}
-        except Exception:
-            pass
+            else:
+                msg = "Ignored symbol_overrides: expected a JSON object mapping filenames to symbols."
+                logger.warning(msg)
+                override_warnings.append(msg)
+        except Exception as exc:
+            msg = f"Ignored invalid symbol_overrides JSON: {exc}"
+            logger.warning(msg)
+            override_warnings.append(msg)
 
     saved_paths: List[Tuple[Path, bool]] = []
     skipped_results = []
@@ -244,6 +261,7 @@ async def upload_user_statements(
         "user_id": user_id,
         "uploaded": len(saved_paths),
         "imported_files": imported_count,
+        "warnings": override_warnings,
         "results": all_results,
     }
 
@@ -262,13 +280,20 @@ async def preview_user_statements(
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     overrides_dict: Dict[str, str] = {}
+    override_warnings: List[str] = []
     if symbol_overrides:
         try:
             parsed_ov = json.loads(symbol_overrides)
             if isinstance(parsed_ov, dict):
                 overrides_dict = {str(k): str(v) for k, v in parsed_ov.items()}
-        except Exception:
-            pass
+            else:
+                msg = "Ignored symbol_overrides: expected a JSON object mapping filenames to symbols."
+                logger.warning(msg)
+                override_warnings.append(msg)
+        except Exception as exc:
+            msg = f"Ignored invalid symbol_overrides JSON: {exc}"
+            logger.warning(msg)
+            override_warnings.append(msg)
 
     preview_items: List[Dict[str, Any]] = []
     for up in files:
@@ -307,6 +332,7 @@ async def preview_user_statements(
     return {
         "batch_id": batch_id,
         "user_id": user_id,
+        "warnings": override_warnings,
         "files": preview_items,
     }
 

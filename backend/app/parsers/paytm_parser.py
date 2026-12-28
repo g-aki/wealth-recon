@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -10,6 +11,8 @@ import openpyxl
 import pdfplumber
 
 from app.parsers.base import BasePlatformParser, ParsedStatement, register_parser
+
+logger = logging.getLogger(__name__)
 
 
 def _to_decimal(val: Any, default: Decimal = Decimal("0")) -> Decimal:
@@ -437,12 +440,16 @@ def _parse_paytm_ats(pdf: pdfplumber.PDF) -> ParsedStatement:
         re.IGNORECASE,
     )
     if fy_match:
-        for fmt in ("%b %d %Y",):
-            try:
-                period_start = datetime.strptime(fy_match.group(1).strip(), fmt).strftime("%Y-%m-%d")
-                period_end = datetime.strptime(fy_match.group(2).strip(), fmt).strftime("%Y-%m-%d")
-            except ValueError:
-                pass
+        try:
+            period_start = datetime.strptime(fy_match.group(1).strip(), "%b %d %Y").strftime("%Y-%m-%d")
+            period_end = datetime.strptime(fy_match.group(2).strip(), "%b %d %Y").strftime("%Y-%m-%d")
+        except ValueError as exc:
+            logger.warning(
+                "Could not parse Paytm ATS financial year dates (%r, %r): %s",
+                fy_match.group(1),
+                fy_match.group(2),
+                exc,
+            )
 
     trade_date_re = re.compile(r"^TRADE DATE:\s*(\d{2}/\d{2}/\d{4})\s*\|", re.IGNORECASE)
     row_re = re.compile(

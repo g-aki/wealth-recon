@@ -6,8 +6,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
+import logging
 import re
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 TWO_PLACES = Decimal("0.01")
@@ -122,8 +125,8 @@ def compute_epf_balances(
                 dt = dt_raw if isinstance(dt_raw, date) else date.fromisoformat(str(dt_raw)[:10])
                 if dt > as_of_date:
                     continue
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.warning("Ignoring invalid EPF transaction_date %r: %s", dt_raw, exc)
         tt = str(e.get("tx_type") or "")
         if tt == "TRANSFER_IN":
             m_old = _OLD_MEMBER_ID_RE.search(str(e.get("particulars", "")))
@@ -143,8 +146,8 @@ def compute_epf_balances(
                 dt = dt_raw if isinstance(dt_raw, date) else date.fromisoformat(str(dt_raw)[:10])
                 if dt > as_of_date:
                     continue
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.warning("Ignoring invalid EPF transaction_date %r: %s", dt_raw, exc)
 
         mid = str(e.get("member_id") or "")
         if mid in unclosed_transferred_mids:

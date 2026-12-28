@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from datetime import datetime
@@ -10,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import pdfplumber
 
 from app.parsers.base import BasePlatformParser, ParsedStatement, register_parser
+
+logger = logging.getLogger(__name__)
 
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
@@ -105,7 +108,9 @@ class CdslCasParser(BasePlatformParser):
             try:
                 pdf = pdfplumber.open(file_path, password=attempt_pw)
                 break
-            except Exception:
+            except Exception as exc:
+                # Never log attempt_pw (may contain PAN/PII)
+                logger.debug("Failed to open CDSL CAS PDF %s: %s", file_path.name, exc)
                 pdf = None
         if pdf is None:
             raise ValueError(f"Unable to open CDSL CAS PDF (check CAS_PDF_PASSWORD in .env): {file_path.name}")

@@ -507,7 +507,8 @@ def reprocess_salary_record(conn, user_id: int, record_id: int) -> Optional[Dict
 
     try:
         hist = json.loads(rec.get("edit_history_json") or "[]") if isinstance(rec.get("edit_history_json"), str) else list(rec.get("edit_history_json") or [])
-    except Exception:
+    except Exception as exc:
+        logger.warning("Invalid edit_history_json on salary record %s; resetting history list: %s", rec.get("id"), exc)
         hist = []
     hist.append({"action": "reprocess", "parser_name": target_slip.parser_name, "parser_version": target_slip.parser_version})
 
@@ -645,7 +646,8 @@ def backfill_employer_pf_from_epf(
             continue
         try:
             hist = json.loads(r.get("edit_history_json") or "[]") if isinstance(r.get("edit_history_json"), str) else list(r.get("edit_history_json") or [])
-        except Exception:
+        except Exception as exc:
+            logger.warning("Invalid edit_history_json on salary record %s during EPF backfill: %s", r.get("id"), exc)
             hist = []
         was_backfilled = any(isinstance(h, dict) and h.get("action") == "epf_backfill" for h in hist)
         if float(r.get("employer_contributions_total") or 0) > 0 and not was_backfilled:
@@ -662,10 +664,6 @@ def backfill_employer_pf_from_epf(
         if total_er <= 0:
             continue
 
-        try:
-            hist = json.loads(r.get("edit_history_json") or "[]") if isinstance(r.get("edit_history_json"), str) else list(r.get("edit_history_json") or [])
-        except Exception:
-            hist = []
         hist.append({
             "action": "epf_backfill",
             "source": "epf_passbook_entries",

@@ -73,8 +73,8 @@ def _parse_any_file(file_path: Path) -> ParsedStatement:
                     )
             except ValueError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Salary document detection failed for %s: %s", file_path.name, exc)
         raise ValueError(f"No registered parser found for {file_path.name}")
     return parser.parse(file_path)
 

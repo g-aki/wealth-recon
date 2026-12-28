@@ -478,3 +478,25 @@ def test_commit_staged_upload_keeps_both_versions_with_same_filename(tmp_path):
     assert saved_paths[0].exists()
     assert saved_paths[0].name.startswith("statement__")
     assert saved_paths[0].name.endswith(".csv")
+
+
+def test_upload_preview_surfaces_warning_for_invalid_symbol_overrides(tmp_path, caplog):
+    from app.routers import users_ingest as ui_mod
+
+    data_dir = tmp_path / "data"
+    with (
+        patch.object(ui_mod, "DATA_DIR", data_dir),
+        patch.object(ui_mod, "get_user_slug", return_value="sample_user"),
+        caplog.at_level("WARNING"),
+    ):
+        res = TestClient(app, base_url="http://127.0.0.1").post(
+            "/api/users/1/upload/preview",
+            data={"platform": "Auto", "symbol_overrides": "{not-valid-json"},
+            files=[("files", ("bad.exe", b"nope", "application/octet-stream"))],
+        )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["warnings"]) == 1
+    assert "symbol_overrides" in body["warnings"][0]
+    assert any("symbol_overrides" in rec.message for rec in caplog.records)
