@@ -244,6 +244,35 @@ _MF_STOP_TOKENS = {
 }
 
 
+_NON_EXECUTED_STATUS_TOKENS: tuple[str, ...] = (
+    "CANCEL",
+    "REJECT",
+    "PEND",
+    "FAIL",
+    "EXPIR",
+    "VOID",
+    "REVERS",
+    "ABORT",
+    "DECLIN",
+    "NOT EXECUTED",
+)
+
+EXECUTED_ORDER_SQL = (
+    "COALESCE(UPPER(order_status), '') !~ "
+    f"'({'|'.join(_NON_EXECUTED_STATUS_TOKENS)})'"
+)
+
+
+def is_executed_order_status(status: Optional[str]) -> bool:
+    """Return False for cancelled/rejected/pending/failed/expired/void/reversed orders."""
+    if status is None:
+        return True
+    s = str(status).strip().upper()
+    if not s:
+        return True
+    return not any(tok in s for tok in _NON_EXECUTED_STATUS_TOKENS)
+
+
 def _norm_mf_folio(folio: Optional[str]) -> str:
     if not folio:
         return ""

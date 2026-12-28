@@ -6,8 +6,9 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 import shutil
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,64 @@ from app.parsers.salary import (
     SalaryDocumentContext,
     SalaryValidator,
 )
+
+
+_PAY_PERIOD_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+def validate_pay_period(
+    pay_period: Any,
+    month: Any = None,
+    year: Any = None,
+) -> Tuple[str, int, int]:
+    """Validate and normalize a payslip pay_period as strict YYYY-MM (1990-2100)."""
+    raw = str(pay_period or "").strip()
+    m = _PAY_PERIOD_RE.fullmatch(raw)
+    if not m:
+        raise ValueError(
+            f"Invalid or missing pay_period ({pay_period!r}). Expected YYYY-MM (e.g. 2025-04)."
+        )
+    yr = int(m.group(1))
+    mo = int(m.group(2))
+    if not (1990 <= yr <= 2100):
+        raise ValueError(
+            f"Pay period year out of supported bounds ({raw}). Expected year between 1990 and 2100."
+        )
+    if month is not None and str(month).strip() != "":
+        if int(month) != mo:
+            raise ValueError(
+                f"payslip_month ({month}) does not match pay_period ({raw})."
+            )
+    if year is not None and str(year).strip() != "":
+        if int(year) != yr:
+            raise ValueError(
+                f"payslip_year ({year}) does not match pay_period ({raw})."
+            )
+    return raw, mo, yr
+
+
+def _find_duplicate_salary_record(
+    conn,
+    user_id: int,
+    employer_name: str,
+    pay_period: str,
+    payslip_type: str = "REGULAR",
+) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        """
+        SELECT r.id, r.pay_period, r.payslip_type, e.employer_name, sf.filename
+        FROM salary_records r
+        JOIN salary_employers e ON e.id = r.employer_id
+        LEFT JOIN source_files sf ON sf.id = r.source_file_id
+        WHERE r.user_id = ?
+          AND LOWER(TRIM(e.employer_name)) = LOWER(TRIM(?))
+          AND r.pay_period = ?
+          AND UPPER(COALESCE(r.payslip_type, 'REGULAR')) = UPPER(?)
+        LIMIT 1
+        """,
+        (user_id, employer_name, pay_period, payslip_type),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def _sha256(path: Path) -> str:
@@ -91,6 +150,7 @@ def preview_staged_salary_file(
     slips = DEFAULT_SALARY_REGISTRY.parse_context_multi(ctx)
     mapper = _load_user_mapper(conn, user_id)
     out: List[Dict[str, Any]] = []
+    seen_in_file: set[Tuple[str, str, str]] = set()
 
     for slip in slips:
         for comp in slip.earnings + slip.deductions + slip.employer_contributions:
@@ -101,11 +161,34 @@ def preview_staged_salary_file(
             comp.is_unknown = unknown
 
         report = SalaryValidator().validate(slip)
+        issues = [asdict(i) for i in report.issues]
+        status = report.status
         meta = slip.metadata
+        emp_name = (meta.employer_name or "").strip()
+        p_type = (slip.payslip_type or "REGULAR").upper()
+        if emp_name and meta.pay_period:
+            dup_key = (emp_name.lower(), meta.pay_period, p_type)
+            dup_rec = _find_duplicate_salary_record(conn, user_id, emp_name, meta.pay_period, p_type)
+            if dup_rec or dup_key in seen_in_file:
+                if dup_rec:
+                    rec_label = dup_rec.get("filename") or f"record #{dup_rec['id']}"
+                    src_desc = f"Already imported as {rec_label}"
+                else:
+                    src_desc = "Duplicate entry within the same uploaded file"
+                issues.append({
+                    "rule_id": "SAL_DUPLICATE_PERIOD",
+                    "severity": "HIGH",
+                    "title": "Duplicate employer and pay period",
+                    "description": f"A {p_type} payslip for {emp_name} ({meta.pay_period}) already exists. {src_desc}.",
+                })
+                if status in ("PARSED_OK", "PARSED_WITH_WARNINGS"):
+                    status = "REQUIRES_REVIEW"
+            seen_in_file.add(dup_key)
+
         out.append({
             "filename": file_path.name,
             "file_hash": file_hash,
-            "status": report.status,
+            "status": status,
             "parser_name": slip.parser_name,
             "parser_version": slip.parser_version,
             "format_id": slip.format_id,
@@ -141,7 +224,7 @@ def preview_staged_salary_file(
             "deductions": [_serialize_component(c) for c in slip.deductions],
             "employer_contributions": [_serialize_component(c) for c in slip.employer_contributions],
             "statutory_summaries": [_serialize_component(c) for c in slip.statutory_summaries],
-            "issues": [asdict(i) for i in report.issues],
+            "issues": issues,
         })
     return out
 
@@ -157,9 +240,36 @@ def commit_approved_salary_files(
     dest_dir.mkdir(parents=True, exist_ok=True)
     results: List[Dict[str, Any]] = []
     batch_sources: Dict[str, tuple[int, str]] = {}
+    validated_items: List[Tuple[Dict[str, Any], str, str, int, int, str, str]] = []
+    seen_batch_keys: set[Tuple[str, str, str]] = set()
 
+    # Validate pay periods and duplicate (employer, pay_period, payslip_type) before moving any file.
     for item in approved_items:
         fname = Path(item.get("filename") or "").name
+        meta = item.get("metadata") or {}
+        pay_period, month, year = validate_pay_period(
+            meta.get("pay_period"),
+            meta.get("payslip_month"),
+            meta.get("payslip_year"),
+        )
+        employer_name = (meta.get("employer_name") or "Unknown Employer").strip()
+        payslip_type = (item.get("payslip_type") or "REGULAR").upper()
+        allow_dup = bool(item.get("allow_duplicate", False))
+        dup_key = (employer_name.lower(), pay_period, payslip_type)
+        if not allow_dup:
+            dup_rec = _find_duplicate_salary_record(conn, user_id, employer_name, pay_period, payslip_type)
+            if dup_rec:
+                raise ValueError(
+                    f"Duplicate {payslip_type} payslip for {employer_name} ({pay_period}) already exists."
+                )
+            if dup_key in seen_batch_keys:
+                raise ValueError(
+                    f"Duplicate {payslip_type} payslip for {employer_name} ({pay_period}) in this commit batch."
+                )
+        seen_batch_keys.add(dup_key)
+        validated_items.append((item, fname, pay_period, month, year, employer_name, payslip_type))
+
+    for item, fname, pay_period, month, year, employer_name, payslip_type in validated_items:
         all_comps = (
             list(item.get("earnings") or [])
             + list(item.get("deductions") or [])
@@ -201,10 +311,6 @@ def commit_approved_salary_files(
             batch_sources[fname] = (source_file_id, final_name)
 
         meta = item.get("metadata") or {}
-        pay_period = meta.get("pay_period") or "1970-01"
-        month = int(meta.get("payslip_month") or 1)
-        year = int(meta.get("payslip_year") or 1970)
-        employer_name = (meta.get("employer_name") or "Unknown Employer").strip()
 
         # Upsert salary_employers
         emp_row = conn.execute(
@@ -258,7 +364,7 @@ def commit_approved_salary_files(
                 pay_period,
                 month,
                 year,
-                item.get("payslip_type") or "REGULAR",
+                payslip_type,
                 meta.get("designation"),
                 meta.get("department"),
                 meta.get("location"),

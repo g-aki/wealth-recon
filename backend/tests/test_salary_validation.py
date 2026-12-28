@@ -68,3 +68,20 @@ def test_validator_warns_on_unknown_component_and_ytd_decrease():
     rule_ids = {i.rule_id for i in res.issues}
     assert "SAL_UNKNOWN_COMPONENT" in rule_ids
     assert "SAL_YTD_DECREASE" in rule_ids
+
+
+def test_validate_pay_period_strict_yyyy_mm():
+    import pytest
+    from app.salary.service import validate_pay_period
+
+    assert validate_pay_period("2025-04") == ("2025-04", 4, 2025)
+    assert validate_pay_period("2025-04", month=4, year=2025) == ("2025-04", 4, 2025)
+
+    for bad in (None, "", "1970-01", "2025-00", "2025-13", "25-04", "Apr-2025", "2025/04"):
+        with pytest.raises(ValueError):
+            validate_pay_period(bad)
+
+    with pytest.raises(ValueError):
+        validate_pay_period("2025-04", month=5, year=2025)
+    with pytest.raises(ValueError):
+        validate_pay_period("2025-04", month=4, year=2024)

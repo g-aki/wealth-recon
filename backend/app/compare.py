@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List
 
 from app.db import get_connection
-from app.foundation import load_current_holdings
+from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status, load_current_holdings
 
 
 def _norm_folio(folio: str | None) -> str:
@@ -602,17 +602,19 @@ def get_paytm_reconciliation(user_id: int = 1) -> Dict[str, Any]:
         eq_trades = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         eq_keys = {(t["execution_date"], t["isin"], t["transaction_type"]) for t in eq_trades}
         ats_trades = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         gap_ats_trades = [t for t in ats_trades if (t["execution_date"], t["isin"], t["transaction_type"]) not in eq_keys]
         trades = sorted(eq_trades + gap_ats_trades, key=lambda t: (t["execution_date"], t["id"]))
@@ -779,9 +781,10 @@ def get_groww_stocks_audit(user_id: int = 1) -> Dict[str, Any]:
         orders = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class IN ('Equity', 'ETF', 'Bond') ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class IN ('Equity', 'ETF', 'Bond') AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
 
         lots_by_isin: Dict[str, deque] = {}
@@ -996,6 +999,8 @@ def get_paytm_mf_audit(user_id: int = 1) -> Dict[str, Any]:
 def _fifo_lots_with_dates(txs: List[Dict[str, Any]], key_fn) -> Dict[str, deque]:
     lots_map: Dict[str, deque] = {}
     for t in txs:
+        if not is_executed_order_status(t.get("order_status")):
+            continue
         k = key_fn(t)
         if not k:
             continue
@@ -1029,9 +1034,10 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         groww_eq_txs = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class IN ('Equity', 'ETF', 'Bond') ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class IN ('Equity', 'ETF', 'Bond') AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         groww_eq_lots = _fifo_lots_with_dates(groww_eq_txs, lambda t: t.get("isin"))
 
@@ -1039,17 +1045,19 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         eq_trades = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         eq_keys = {(t["execution_date"], t["isin"], t["transaction_type"]) for t in eq_trades}
         ats_trades = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         gap_ats = [t for t in ats_trades if (t["execution_date"], t["isin"], t["transaction_type"]) not in eq_keys]
         paytm_eq_txs = sorted(eq_trades + gap_ats, key=lambda t: (t["execution_date"], t["id"]))
@@ -1059,9 +1067,10 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         zerodha_txs = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Zerodha' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Zerodha' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         zerodha_lots = _fifo_lots_with_dates(zerodha_txs, lambda t: t.get("isin"))
         zerodha_earliest_date = zerodha_txs[0]["execution_date"] if zerodha_txs else None
@@ -1070,9 +1079,10 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         cams_mf_txs = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'CAMS_PDF' AND asset_class = 'Mutual Fund' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'CAMS_PDF' AND asset_class = 'Mutual Fund' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         cams_mf_by_folio: Dict[str, List[Dict[str, Any]]] = {}
         for t in cams_mf_txs:
@@ -1081,18 +1091,20 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         groww_mf_txs = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class = 'Mutual Fund' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Groww' AND asset_class = 'Mutual Fund' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         groww_mf_lots = _fifo_lots_with_dates(groww_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
 
         paytm_mf_txs = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_PDF' AND asset_class = 'Mutual Fund' ORDER BY execution_date ASC, id ASC",
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_PDF' AND asset_class = 'Mutual Fund' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
                 (user_id,),
             ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
         ]
         paytm_mf_lots = _fifo_lots_with_dates(paytm_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
 

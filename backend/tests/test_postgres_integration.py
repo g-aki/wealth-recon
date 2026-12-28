@@ -497,6 +497,95 @@ def test_delete_salary_record_removes_pdf_only_when_last_real_pg(pg_data_dir, pg
     assert not pdf_path.exists()
 
 
+def test_salary_commit_rejects_bad_period_and_duplicate_real_pg(pg_data_dir, pg_user):
+    client = TestClient(app, base_url="http://127.0.0.1")
+    batch_id = "0123456789abcdef0123456789abcdef"
+    staging_dir = pg_data_dir / "users" / "sample-tester" / "_staging" / batch_id
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    p1 = staging_dir / "slip_a.pdf"
+    p1.write_bytes(b"%PDF-1.4 synthetic payslip A")
+    p2 = staging_dir / "slip_b.pdf"
+    p2.write_bytes(b"%PDF-1.4 synthetic payslip B")
+
+    # 1. Missing / invalid / 1970-01 pay period rejected with 400 and staging preserved
+    for bad_period in (None, "", "1970-01", "2025-13"):
+        bad_res = client.post(
+            f"/api/users/{pg_user}/salary/upload/commit",
+            json={
+                "batch_id": batch_id,
+                "approved_files": [
+                    {
+                        "filename": "slip_a.pdf",
+                        "metadata": {"employer_name": "Sample Corp", "pay_period": bad_period},
+                        "earnings": [],
+                        "deductions": [],
+                    }
+                ],
+            },
+        )
+        assert bad_res.status_code == 400
+        assert p1.exists()
+
+    # 2. Valid commit succeeds
+    ok_res = client.post(
+        f"/api/users/{pg_user}/salary/upload/commit",
+        json={
+            "batch_id": batch_id,
+            "approved_files": [
+                {
+                    "filename": "slip_a.pdf",
+                    "metadata": {
+                        "employer_name": "Sample Corp",
+                        "pay_period": "2025-07",
+                        "payslip_month": 7,
+                        "payslip_year": 2025,
+                    },
+                    "total_earnings": 100000,
+                    "total_deductions": 10000,
+                    "net_salary": 90000,
+                    "earnings": [{"original_label": "Basic", "amount": 100000}],
+                    "deductions": [{"original_label": "TDS", "amount": 10000}],
+                }
+            ],
+        },
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["results"][0]["pay_period"] == "2025-07"
+
+    # 3. Duplicate (employer, pay_period, payslip_type) from a different file is rejected with 400
+    batch_id_2 = "fedcba9876543210fedcba9876543210"
+    staging_dir_2 = pg_data_dir / "users" / "sample-tester" / "_staging" / batch_id_2
+    staging_dir_2.mkdir(parents=True, exist_ok=True)
+    p2_dup = staging_dir_2 / "slip_b.pdf"
+    p2_dup.write_bytes(b"%PDF-1.4 synthetic payslip B different bytes")
+
+    dup_res = client.post(
+        f"/api/users/{pg_user}/salary/upload/commit",
+        json={
+            "batch_id": batch_id_2,
+            "approved_files": [
+                {
+                    "filename": "slip_b.pdf",
+                    "metadata": {
+                        "employer_name": "sample corp",
+                        "pay_period": "2025-07",
+                        "payslip_month": 7,
+                        "payslip_year": 2025,
+                    },
+                    "total_earnings": 100000,
+                    "total_deductions": 10000,
+                    "net_salary": 90000,
+                    "earnings": [],
+                    "deductions": [],
+                }
+            ],
+        },
+    )
+    assert dup_res.status_code == 400
+    assert "duplicate" in dup_res.json()["detail"].lower()
+    assert p2_dup.exists()
+
+
 def test_dividends_and_tax_simulation_real_pg(pg_data_dir, pg_user):
     client = TestClient(app, base_url="http://127.0.0.1")
     old_acq = date.today() - timedelta(days=900)

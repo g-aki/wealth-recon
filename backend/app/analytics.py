@@ -122,17 +122,21 @@ def _tx_to_cf(txs: List[Dict[str, Any]]) -> List[Tuple[date, float]]:
 
 
 def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, Any]:
-    from app.foundation import load_current_holdings
+    from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status, load_current_holdings
 
     today = date.fromisoformat(as_of) if as_of else date.today()
     conn = get_connection()
     try:
         holdings, _, _ = load_current_holdings(conn, user_id)
 
-        in_txs = conn.execute(
-            "SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN' ORDER BY execution_date ASC, id ASC",
-            (user_id,),
-        ).fetchall()
+        in_txs = [
+            t
+            for t in conn.execute(
+                f"SELECT * FROM consolidated_transactions WHERE user_id = ? AND market = 'IN' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
+                (user_id,),
+            ).fetchall()
+            if is_executed_order_status(t.get("order_status"))
+        ]
 
         ledger_rows = conn.execute(
             "SELECT * FROM broker_fund_ledger WHERE user_id = ? ORDER BY transaction_date ASC, id ASC",
@@ -406,11 +410,14 @@ def get_cashflow_reconciliation(user_id: int = 1) -> Dict[str, Any]:
             b["latest_balance"] = round(b["latest_balance"], 2)
 
         # Also load MF BUY/SELL and IPO/Bond BUY transactions (direct UPI/ASBA payments bypass Broker Stocks Wallet)
+        from app.foundation import EXECUTED_ORDER_SQL
+
         direct_orders = conn.execute(
-            """
+            f"""
             SELECT source_system, asset_class, transaction_type, execution_date, gross_amount, instrument_name
             FROM consolidated_transactions
             WHERE user_id = ? AND market = 'IN'
+              AND {EXECUTED_ORDER_SQL}
               AND (
                 (asset_class = 'Mutual Fund' AND transaction_type IN ('BUY', 'SELL') AND source_system IN ('Groww', 'Paytm_PDF', 'CAMS_PDF', 'CAMS_XLS'))
                 OR (asset_class IN ('Equity', 'Bond') AND transaction_type = 'BUY' AND source_system IN ('Groww', 'Paytm_EQ', 'Zerodha'))
@@ -1317,17 +1324,24 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
 
 def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
     """Compute FIFO realized STCG/LTCG by Indian Financial Year across Groww, Paytm Money, and Zerodha."""
+    from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status
+
     conn = get_connection()
     try:
-        rows = conn.execute(
-            """
-            SELECT * FROM consolidated_transactions
-            WHERE user_id = ? AND market = 'IN'
-              AND source_system IN ('Groww', 'Paytm_EQ', 'Paytm_ATS', 'Paytm_PDF', 'Zerodha')
-            ORDER BY execution_date ASC, id ASC
-            """,
-            (user_id,),
-        ).fetchall()
+        rows = [
+            r
+            for r in conn.execute(
+                f"""
+                SELECT * FROM consolidated_transactions
+                WHERE user_id = ? AND market = 'IN'
+                  AND source_system IN ('Groww', 'Paytm_EQ', 'Paytm_ATS', 'Paytm_PDF', 'Zerodha')
+                  AND {EXECUTED_ORDER_SQL}
+                ORDER BY execution_date ASC, id ASC
+                """,
+                (user_id,),
+            ).fetchall()
+            if is_executed_order_status(r.get("order_status"))
+        ]
 
         def _paytm_trade_key(r: Dict[str, Any]) -> Tuple[str, str, str, Decimal, Decimal]:
             return (
@@ -1511,14 +1525,21 @@ def get_us_realized_capital_gains(
     rate_type: str = "tt_buy",
 ) -> Dict[str, Any]:
     """Compute FIFO realized STCG/LTCG (>730 days per India Foreign Equity rule) in USD & INR from US BUY/SELL rows."""
-    rows = conn.execute(
-        """
-        SELECT * FROM consolidated_transactions
-        WHERE user_id = ? AND market = 'US' AND UPPER(transaction_type) IN ('BUY', 'SELL')
-        ORDER BY execution_date ASC, id ASC
-        """,
-        (user_id,),
-    ).fetchall()
+    from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status
+
+    rows = [
+        r
+        for r in conn.execute(
+            f"""
+            SELECT * FROM consolidated_transactions
+            WHERE user_id = ? AND market = 'US' AND UPPER(transaction_type) IN ('BUY', 'SELL')
+              AND {EXECUTED_ORDER_SQL}
+            ORDER BY execution_date ASC, id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        if is_executed_order_status(r.get("order_status"))
+    ]
 
     queues: Dict[str, deque] = {}
     realized_lots: List[Dict[str, Any]] = []

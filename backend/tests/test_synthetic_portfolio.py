@@ -292,3 +292,65 @@ def test_b1_to_b6_and_demo_seed_consistency(synthetic_user):
     assert pmf.status_code == 200
     assert pmf.json()["summary"]["status_counts"]["MATCHED"] == 1
     assert pmf.json()["summary"]["paytm_confirmed_in_cams"] == 1
+
+
+def test_non_executed_orders_excluded_across_fifo_horizon_and_xirr(synthetic_user):
+    from datetime import date, timedelta
+    from app.foundation import is_executed_order_status
+
+    # Unit check on status classifier
+    for ok in ("Executed", "EXECUTED", "Confirmed", "Allotted", "Completed", "Processed", "Settled", "", None):
+        assert is_executed_order_status(ok) is True, f"Expected executed for {ok!r}"
+    for bad in ("Cancelled", "Canceled", "Order Cancelled", "Rejected", "Pending", "Payment Pending", "Failed", "Expired", "Void", "Reversed", "Not Executed"):
+        assert is_executed_order_status(bad) is False, f"Expected non-executed for {bad!r}"
+
+    client = TestClient(app, base_url="http://127.0.0.1")
+    before_xirr = client.get(f"/api/analytics/xirr?user_id={synthetic_user}").json()["portfolio_in"]["xirr_pct"]
+    before_hz = client.get(f"/api/analytics/holding-horizon?user_id={synthetic_user}").json()["summary"]["All"]
+    before_cg = client.get(f"/api/analytics/indian-capital-gains?user_id={synthetic_user}").json()
+
+    conn = db_mod.get_connection()
+    sf_id = None
+    try:
+        sf_id = conn.execute(
+            """
+            INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed)
+            VALUES (?, 'non_exec.csv', '/tmp/non_exec.csv', 'groww_stocks_orders', 'hash_non_exec_test', 4)
+            """,
+            (synthetic_user,),
+        ).lastrowid
+        old_dt = (date.today() - timedelta(days=800)).isoformat()
+        sell_dt = (date.today() - timedelta(days=30)).isoformat()
+        for src, isin, sym, tt, qty, up, gross, dt_s, status in (
+            # Cancelled/rejected SELLs must NOT consume SYNTH GROWW CO FIFO lots or create realized gains
+            ("Groww", "INE000000001", "SGRW", "SELL", 50, 1800, 90000, sell_dt, "Cancelled"),
+            ("Groww", "INE000000001", "SGRW", "SELL", 50, 1900, 95000, sell_dt, "Rejected"),
+            # Pending/failed old BUY must NOT shift first_buy_date or LT/ST horizon or XIRR
+            ("Groww", "INE000000001", "SGRW", "BUY", 100, 500, 50000, old_dt, "Pending"),
+            ("Zerodha", "INE000000002", "SZRD", "BUY", 200, 500, 100000, old_dt, "Failed"),
+        ):
+            conn.execute(
+                """
+                INSERT INTO consolidated_transactions (
+                    user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
+                    transaction_type, quantity, unit_price, gross_amount, execution_date, order_status, market, currency
+                ) VALUES (?, ?, ?, 'Equity', 'NON EXEC TEST', ?, ?, ?, ?, ?, ?, ?, ?, 'IN', 'INR')
+                """,
+                (synthetic_user, sf_id, src, isin, sym, tt, qty, up, gross, dt_s, status),
+            )
+        conn.commit()
+
+        after_xirr = client.get(f"/api/analytics/xirr?user_id={synthetic_user}").json()
+        after_hz = client.get(f"/api/analytics/holding-horizon?user_id={synthetic_user}").json()["summary"]["All"]
+        after_cg = client.get(f"/api/analytics/indian-capital-gains?user_id={synthetic_user}").json()
+
+        assert after_xirr["portfolio_in"]["xirr_pct"] == before_xirr
+        groww_row = next(h for h in after_xirr["holdings"] if h["instrument_name"] == "SYNTH GROWW CO")
+        assert groww_row["days_held"] == 500
+        assert after_hz == before_hz
+        assert after_cg == before_cg
+    finally:
+        if sf_id is not None:
+            conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
+            conn.commit()
+        conn.close()

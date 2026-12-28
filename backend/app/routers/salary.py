@@ -83,13 +83,17 @@ def commit_salary_upload(user_id: int, req: SalaryCommitRequest):
 
     conn = get_connection()
     try:
-        results = commit_approved_salary_files(
-            conn,
-            user_id=user_id,
-            staging_dir=staging_dir,
-            dest_dir=dest_dir,
-            approved_items=req.approved_files,
-        )
+        try:
+            results = commit_approved_salary_files(
+                conn,
+                user_id=user_id,
+                staging_dir=staging_dir,
+                dest_dir=dest_dir,
+                approved_items=req.approved_files,
+            )
+        except ValueError as exc:
+            conn.rollback()
+            raise HTTPException(status_code=400, detail=str(exc))
         conn.commit()
         shutil.rmtree(staging_dir, ignore_errors=True)
         return {"user_id": user_id, "results": results}

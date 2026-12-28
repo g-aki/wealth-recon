@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.db import DB_PATH, get_active_data_dir, get_connection, init_db
+from app.foundation import EXECUTED_ORDER_SQL
 from app.privacy import mask_epf_entries_for_output, mask_identifier
 import app.parsers  # noqa: F401 - registers all platform parsers
 from app.parsers.base import ParsedStatement, resolve_parser
@@ -870,7 +871,7 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1, commit: bool = True
         return
 
     eq_trades = conn.execute(
-        "SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' ORDER BY execution_date ASC, id ASC",
+        f"SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_EQ' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
         (user_id,),
     ).fetchall()
 
@@ -886,7 +887,7 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1, commit: bool = True
     eq_keys = {_paytm_trade_key(t) for t in eq_trades}
 
     ats_trades = conn.execute(
-        "SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' ORDER BY execution_date ASC, id ASC",
+        f"SELECT execution_date, isin, transaction_type, quantity, unit_price FROM consolidated_transactions WHERE user_id = ? AND source_system = 'Paytm_ATS' AND {EXECUTED_ORDER_SQL} ORDER BY execution_date ASC, id ASC",
         (user_id,),
     ).fetchall()
     gap_ats_trades = [t for t in ats_trades if _paytm_trade_key(t) not in eq_keys]
