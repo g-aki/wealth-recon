@@ -7,10 +7,14 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import pytest
+
+from app import ingest  # noqa: E402
 from app.ingest import (  # noqa: F401, E402
     _count_superseded_us_lots,
     _load_existing_dedup_sets,
     _supersede_us_lot_snapshots,
+    ingest_directory,
     persist_parsed_statement,
 )
 from app.parsers.base import ParsedStatement  # noqa: E402
@@ -252,3 +256,180 @@ def test_us_lot_snapshot_superseding_only_replaces_matching_symbol_and_share_sou
     remaining_keys = {(l["symbol"], l["share_source"]) for l in conn.us_lots}
     assert remaining_keys == {("ACME", "ESPP"), ("OTHER", "RSU")}
     assert len(conn.source_files) == 1
+
+
+class _FakeTxConn:
+    def __init__(self, source_files=None):
+        self.source_files = list(source_files or [])
+        self.events = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.closed = False
+
+    def execute(self, sql: str, params=None):
+        q = " ".join(sql.split()).upper()
+        if q.startswith("DELETE FROM SOURCE_FILES"):
+            self.events.append("DELETE")
+            return _FakeCursor()
+        if "FROM SOURCE_FILES WHERE USER_ID = ?" in q:
+            return _FakeCursor(self.source_files)
+        if "FROM BROKER_FUND_LEDGER WHERE USER_ID = ?" in q:
+            return _FakeCursor([])
+        if "FROM CONSOLIDATED_TRANSACTIONS WHERE USER_ID = ?" in q:
+            return _FakeCursor([])
+        if "FROM CONSOLIDATED_HOLDINGS WHERE USER_ID = ?" in q:
+            return _FakeCursor([])
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+    def commit(self) -> None:
+        self.commits += 1
+        self.events.append("COMMIT")
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+        self.events.append("ROLLBACK")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_force_sync_does_not_delete_when_parse_fails(tmp_path, monkeypatch):
+    f1 = tmp_path / "good.csv"
+    f2 = tmp_path / "bad.csv"
+    f1.write_text("a,b\n1,2\n")
+    f2.write_text("broken\n")
+
+    conn = _FakeTxConn()
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+
+    def _fake_parse(path: Path):
+        if path.name == "bad.csv":
+            raise ValueError("corrupt statement")
+        return ParsedStatement(statement_type="groww_fund_ledger")
+
+    monkeypatch.setattr(ingest, "_parse_any_file", _fake_parse)
+
+    with pytest.raises(ValueError, match="corrupt statement"):
+        ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
+
+    assert "DELETE" not in conn.events
+    assert conn.commits == 0
+    assert conn.closed is True
+
+
+def test_force_sync_replaces_and_commits_in_single_transaction(tmp_path, monkeypatch):
+    f1 = tmp_path / "first.csv"
+    f2 = tmp_path / "second.csv"
+    f1.write_text("file1")
+    f2.write_text("file2")
+
+    conn = _FakeTxConn()
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+    monkeypatch.setattr(
+        ingest,
+        "_parse_any_file",
+        lambda _p: ParsedStatement(statement_type="groww_fund_ledger"),
+    )
+
+    def _fake_persist(c, _uid, fp, _fh, _parsed, _ls, _ok, commit=True):
+        assert commit is False
+        c.events.append(f"PERSIST:{fp.name}")
+        return {"filename": fp.name, "status": "imported"}
+
+    def _fake_reconcile(c, user_id=1, commit=True):
+        assert commit is False
+        c.events.append("RECONCILE")
+
+    monkeypatch.setattr(ingest, "persist_parsed_statement", _fake_persist)
+    monkeypatch.setattr(ingest, "reconcile_paytm_demat_cost_basis", _fake_reconcile)
+
+    res = ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
+    assert [r["filename"] for r in res] == ["first.csv", "second.csv"]
+    assert conn.events == ["DELETE", "PERSIST:first.csv", "PERSIST:second.csv", "RECONCILE", "COMMIT"]
+    assert conn.commits == 1
+    assert conn.rollbacks == 0
+    assert conn.closed is True
+
+
+def test_force_sync_rolls_back_on_db_error_mid_batch(tmp_path, monkeypatch):
+    f1 = tmp_path / "first.csv"
+    f2 = tmp_path / "second.csv"
+    f1.write_text("file1")
+    f2.write_text("file2")
+
+    conn = _FakeTxConn()
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+    monkeypatch.setattr(
+        ingest,
+        "_parse_any_file",
+        lambda _p: ParsedStatement(statement_type="groww_fund_ledger"),
+    )
+
+    def _fake_persist(c, _uid, fp, _fh, _parsed, _ls, _ok, commit=True):
+        assert commit is False
+        if fp.name == "second.csv":
+            raise RuntimeError("db constraint failure")
+        c.events.append(f"PERSIST:{fp.name}")
+        return {"filename": fp.name, "status": "imported"}
+
+    monkeypatch.setattr(ingest, "persist_parsed_statement", _fake_persist)
+
+    with pytest.raises(RuntimeError, match="db constraint failure"):
+        ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
+
+    assert conn.events == ["DELETE", "PERSIST:first.csv", "ROLLBACK"]
+    assert conn.commits == 0
+    assert conn.rollbacks == 1
+    assert conn.closed is True
+
+
+def test_scoped_force_sync_skips_existing_out_of_scope_files_without_parsing(tmp_path, monkeypatch):
+    groww_file = tmp_path / "groww_ledger.csv"
+    other_file = tmp_path / "other_statement.pdf"
+    groww_file.write_text("groww")
+    other_file.write_text("other")
+
+    other_hash = ingest._sha256(other_file)
+    groww_hash = ingest._sha256(groww_file)
+
+    conn = _FakeTxConn(
+        source_files=[
+            {"file_hash": groww_hash, "rows_parsed": 5, "statement_type": "groww_fund_ledger"},
+            {"file_hash": other_hash, "rows_parsed": 10, "statement_type": "cams_pdf_cas"},
+        ]
+    )
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+
+    parsed_files = []
+
+    def _fake_parse(path: Path):
+        parsed_files.append(path.name)
+        if path.name == "other_statement.pdf":
+            raise AssertionError("Out-of-scope file must not be parsed during scoped force sync")
+        return ParsedStatement(statement_type="groww_fund_ledger")
+
+    def _fake_persist(c, _uid, fp, _fh, _parsed, _ls, _ok, commit=True):
+        assert commit is False
+        c.events.append(f"PERSIST:{fp.name}")
+        return {"filename": fp.name, "status": "imported"}
+
+    monkeypatch.setattr(ingest, "_parse_any_file", _fake_parse)
+    monkeypatch.setattr(ingest, "persist_parsed_statement", _fake_persist)
+    monkeypatch.setattr(ingest, "reconcile_paytm_demat_cost_basis", lambda *_a, **_kw: None)
+
+    res = ingest_directory(
+        force_reparse=True,
+        platform="Groww",
+        asset_type="All",
+        explicit_files=[groww_file, other_file],
+        user_id=1,
+    )
+    assert parsed_files == ["groww_ledger.csv"]
+    by_name = {r["filename"]: r["status"] for r in res}
+    assert by_name["other_statement.pdf"] == "skipped_out_of_scope"
+    assert by_name["groww_ledger.csv"] == "imported"
+    assert conn.events == ["DELETE", "PERSIST:groww_ledger.csv", "COMMIT"]

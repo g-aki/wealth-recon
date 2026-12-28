@@ -349,6 +349,7 @@ def persist_parsed_statement(
     parsed: ParsedStatement,
     existing_ledger_sigs: set,
     existing_order_keys: set,
+    commit: bool = True,
 ) -> Dict[str, Any]:
     """Persist a ParsedStatement to Postgres, handling deduplication and US lot snapshot replacement."""
     dedup_txs = []
@@ -603,7 +604,8 @@ def persist_parsed_statement(
             ],
         )
 
-    conn.commit()
+    if commit:
+        conn.commit()
     return {
         "filename": file_path.name,
         "status": "imported",
@@ -700,18 +702,6 @@ def ingest_directory(
     results: List[Dict] = []
 
     try:
-        if force_reparse:
-            target_types = [
-                st for st in STATEMENT_META if _matches_scope(st, platform, asset_type)
-            ]
-            if target_types:
-                placeholders = ",".join("?" for _ in target_types)
-                conn.execute(
-                    f"DELETE FROM source_files WHERE user_id = ? AND statement_type IN ({placeholders})",
-                    [user_id, *target_types],
-                )
-                conn.commit()
-
         if explicit_files is not None:
             files = [p for p in explicit_files if p.is_file() and p.suffix.lower() in {".xlsx", ".xls", ".pdf", ".csv", ".tsv", ".txt"}]
         else:
@@ -725,20 +715,50 @@ def ingest_directory(
                         if p.is_file() and p.suffix.lower() in {".xlsx", ".xls", ".pdf", ".csv", ".tsv", ".txt"}
                     )
 
-        existing_ledger_sigs, existing_order_keys = _load_existing_dedup_sets(conn, user_id)
+        target_types = [
+            st for st in STATEMENT_META if _matches_scope(st, platform, asset_type)
+        ]
+        target_type_set = set(target_types)
 
+        existing_files: Dict[str, Tuple[int, str]] = {
+            r["file_hash"]: (r["rows_parsed"], r["statement_type"])
+            for r in conn.execute(
+                "SELECT file_hash, rows_parsed, statement_type FROM source_files WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+        }
+
+        # Phase 1: Parse all in-scope files BEFORE deleting or modifying any DB rows
+        staged_to_persist: List[Tuple[Path, str, ParsedStatement]] = []
+        seen_hashes_in_batch: set[str] = set()
         for file_path in files:
             file_hash = _sha256(file_path)
-            existing = conn.execute(
-                "SELECT id, filename, rows_parsed, statement_type, period_start FROM source_files WHERE user_id = ? AND file_hash = ?",
-                (user_id, file_hash),
-            ).fetchone()
-            if existing:
+            if file_hash in existing_files:
+                ex_rows, ex_stmt_type = existing_files[file_hash]
+                if not force_reparse:
+                    results.append(
+                        {
+                            "filename": file_path.name,
+                            "status": "skipped_duplicate",
+                            "rows_parsed": ex_rows,
+                        }
+                    )
+                    continue
+                if ex_stmt_type not in target_type_set:
+                    results.append(
+                        {
+                            "filename": file_path.name,
+                            "status": "skipped_out_of_scope",
+                            "statement_type": ex_stmt_type,
+                        }
+                    )
+                    continue
+            if file_hash in seen_hashes_in_batch:
                 results.append(
                     {
                         "filename": file_path.name,
                         "status": "skipped_duplicate",
-                        "rows_parsed": existing["rows_parsed"],
+                        "rows_parsed": 0,
                     }
                 )
                 continue
@@ -775,25 +795,45 @@ def ingest_directory(
                     continue
                 _apply_symbol_override(parsed, ov)
 
-            results.append(
-                persist_parsed_statement(
-                    conn,
-                    user_id,
-                    file_path,
-                    file_hash,
-                    parsed,
-                    existing_ledger_sigs,
-                    existing_order_keys,
+            seen_hashes_in_batch.add(file_hash)
+            staged_to_persist.append((file_path, file_hash, parsed))
+
+        # Phase 2: Replace and persist all parsed files inside a single DB transaction
+        try:
+            if force_reparse and target_types:
+                placeholders = ",".join("?" for _ in target_types)
+                conn.execute(
+                    f"DELETE FROM source_files WHERE user_id = ? AND statement_type IN ({placeholders})",
+                    [user_id, *target_types],
                 )
-            )
-        reconcile_paytm_demat_cost_basis(conn, user_id=user_id)
+
+            existing_ledger_sigs, existing_order_keys = _load_existing_dedup_sets(conn, user_id)
+
+            for file_path, file_hash, parsed in staged_to_persist:
+                results.append(
+                    persist_parsed_statement(
+                        conn,
+                        user_id,
+                        file_path,
+                        file_hash,
+                        parsed,
+                        existing_ledger_sigs,
+                        existing_order_keys,
+                        commit=False,
+                    )
+                )
+            reconcile_paytm_demat_cost_basis(conn, user_id=user_id, commit=False)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
     finally:
         conn.close()
 
     return results
 
 
-def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1) -> None:
+def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1, commit: bool = True) -> None:
     """Derive invested_value & unrealized_pnl for Paytm Demat Equity/ETF holdings from Paytm_EQ + gap-fill Paytm_ATS FIFO lots."""
     holdings = conn.execute(
         "SELECT id, isin, quantity, current_value FROM consolidated_holdings WHERE user_id = ? AND source_system = 'Paytm_PDF' AND asset_class IN ('Equity', 'ETF')",
@@ -866,7 +906,8 @@ def reconcile_paytm_demat_cost_basis(conn, user_id: int = 1) -> None:
             """,
             holding_updates,
         )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 if __name__ == "__main__":

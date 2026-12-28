@@ -182,7 +182,7 @@ export default function App() {
                       <option value="Paytm Money">Paytm Money</option>
                       <option value="Zerodha">Zerodha</option>
                       <option value="US Stocks">US Stocks (CSV)</option>
-                      <option value="Bank Statement">Bank Statement</option>
+                      <option value="Bank">Bank Statement</option>
                       <option value="CAMS">CAMS</option>
                       <option value="CDSL_CAS">CDSL CAS (PDF)</option>
                       <option value="EPF">EPF</option>
