@@ -113,6 +113,9 @@ def test_performance_attribution_includes_epf_withdrawal_adjustment(monkeypatch)
         },
     )
     monkeypatch.setattr(wh, "load_current_holdings", lambda conn, user_id: ([], False, None))
+    from app.fx_rates import FxRateResolver
+
+    monkeypatch.setattr(wh, "get_fx_resolver", lambda _ccy="USD": FxRateResolver([]))
 
     res = wh.get_performance_attribution(_FakeConn(), user_id=1)
     assert res["components_total_inr"] == res["gross_assets_inr"]
