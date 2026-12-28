@@ -1,5 +1,7 @@
 """Phase 3 tests: transaction-level idempotency, overlapping ledger deduplication, and US lot snapshot safety."""
 
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 import sys
 
@@ -7,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.ingest import (  # noqa: F401, E402
     _count_superseded_us_lots,
+    _load_existing_dedup_sets,
     _supersede_us_lot_snapshots,
     persist_parsed_statement,
 )
@@ -28,12 +31,12 @@ class _FakeCursor:
 class _FakeIngestConn:
     """In-memory fake connection for testing persist_parsed_statement and US lot superseding."""
 
-    def __init__(self, source_files=None, us_lots=None):
+    def __init__(self, source_files=None, us_lots=None, ledger_rows=None, tx_rows=None):
         self.source_files = list(source_files or [])
         self.us_lots = list(us_lots or [])
         self.holdings = []
-        self.transactions = []
-        self.ledger = []
+        self.transactions = list(tx_rows or [])
+        self.ledger = list(ledger_rows or [])
         self._next_sf_id = max((sf["id"] for sf in self.source_files), default=0) + 1
 
     def commit(self) -> None:
@@ -127,17 +130,39 @@ class _FakeIngestConn:
             self.ledger.append({"source_file_id": params[1], "narration": params[7]})
             return _FakeCursor(lastrowid=len(self.ledger))
 
+        if "FROM BROKER_FUND_LEDGER WHERE USER_ID = ?" in q:
+            return _FakeCursor(self.ledger)
+
+        if "FROM CONSOLIDATED_TRANSACTIONS WHERE USER_ID = ? AND EXTERNAL_ORDER_ID IS NOT NULL" in q:
+            return _FakeCursor([t for t in self.transactions if t.get("external_order_id") is not None])
+
         raise AssertionError(f"Unexpected SQL: {sql}")
 
 
 def test_persist_deduplicates_overlapping_paytm_orders_and_ledger():
-    conn = _FakeIngestConn()
-    existing_ledger = {
-        ("Groww", "2026-01-10", "DEPOSIT", "UPI DEPOSIT", "0.00", "5000.00", "5000.00"),
-    }
-    existing_orders = {
-        ("Paytm_EQ", "ORD-100", "INE000000001", "2026-01-10"),
-    }
+    # Seed existing DB rows using native Postgres types (date & Decimal)
+    conn = _FakeIngestConn(
+        ledger_rows=[
+            {
+                "source_platform": "Groww",
+                "transaction_date": date(2026, 1, 10),
+                "transaction_type": "DEPOSIT",
+                "narration": "UPI DEPOSIT",
+                "debit": Decimal("0.00"),
+                "credit": Decimal("5000.00"),
+                "balance": Decimal("5000.00"),
+            }
+        ],
+        tx_rows=[
+            {
+                "source_system": "Paytm_EQ",
+                "external_order_id": "ORD-100",
+                "isin": "INE000000001",
+                "execution_date": date(2026, 1, 10),
+            }
+        ],
+    )
+    existing_ledger, existing_orders = _load_existing_dedup_sets(conn, user_id=1)
     parsed = ParsedStatement(
         statement_type="paytm_eq_orders",
         transactions=[
@@ -202,10 +227,10 @@ def test_persist_deduplicates_overlapping_paytm_orders_and_ledger():
     assert res["status"] == "imported"
     assert res["transactions_count"] == 1
     assert res["fund_ledger_count"] == 1
-    assert len(conn.transactions) == 1
-    assert conn.transactions[0]["external_order_id"] == "ORD-101"
-    assert len(conn.ledger) == 1
-    assert conn.ledger[0]["narration"] == "UPI DEPOSIT 2"
+    assert len(conn.transactions) == 2
+    assert conn.transactions[-1]["external_order_id"] == "ORD-101"
+    assert len(conn.ledger) == 2
+    assert conn.ledger[-1]["narration"] == "UPI DEPOSIT 2"
 
 
 def test_us_lot_snapshot_superseding_only_replaces_matching_symbol_and_share_source():

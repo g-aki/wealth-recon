@@ -212,13 +212,53 @@ def _supersede_us_lot_snapshots(
             conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
 
 
+def _norm_ledger_amount(val: Any) -> Decimal:
+    if val is None or val == "":
+        return Decimal("0.00")
+    return Decimal(str(val)).quantize(Decimal("0.01"))
+
+
+def _make_ledger_sig(
+    source_platform: Any,
+    transaction_date: Any,
+    transaction_type: Any,
+    narration: Any,
+    debit: Any,
+    credit: Any,
+    balance: Any,
+) -> Tuple[str, str, str, str, Decimal, Decimal, Decimal]:
+    return (
+        str(source_platform or "").strip(),
+        str(transaction_date or "")[:10],
+        str(transaction_type or "").strip(),
+        str(narration or "").strip(),
+        _norm_ledger_amount(debit),
+        _norm_ledger_amount(credit),
+        _norm_ledger_amount(balance),
+    )
+
+
+def _make_order_key(
+    source_system: Any,
+    external_order_id: Any,
+    isin: Any,
+    execution_date: Any,
+) -> Tuple[str, str, str, str]:
+    return (
+        str(source_system or "").strip(),
+        str(external_order_id or "").strip(),
+        str(isin or "").strip(),
+        str(execution_date or "")[:10],
+    )
+
+
 def _load_existing_dedup_sets(conn, user_id: int) -> Tuple[set, set]:
     existing_ledger_sigs = {
-        (
+        _make_ledger_sig(
             r["source_platform"],
             r["transaction_date"],
-            r["transaction_type"] or "",
-            r["narration"] or "",
+            r["transaction_type"],
+            r["narration"],
             r["debit"],
             r["credit"],
             r["balance"],
@@ -229,10 +269,10 @@ def _load_existing_dedup_sets(conn, user_id: int) -> Tuple[set, set]:
         ).fetchall()
     }
     existing_order_keys = {
-        (
+        _make_order_key(
             r["source_system"],
             r["external_order_id"],
-            r["isin"] or "",
+            r["isin"],
             r["execution_date"],
         )
         for r in conn.execute(
@@ -316,7 +356,12 @@ def persist_parsed_statement(
     for tx in parsed.transactions:
         ext_id = tx.get("external_order_id")
         if ext_id and tx.get("source_system") == "Paytm_EQ":
-            okey = (tx["source_system"], ext_id, tx.get("isin") or "", tx["execution_date"])
+            okey = _make_order_key(
+                tx["source_system"],
+                ext_id,
+                tx.get("isin"),
+                tx["execution_date"],
+            )
             if okey in existing_order_keys:
                 continue
             new_order_keys_this_file.add(okey)
@@ -325,14 +370,14 @@ def persist_parsed_statement(
 
     dedup_ledger = []
     for fl in parsed.fund_ledger:
-        sig = (
+        sig = _make_ledger_sig(
             fl["source_platform"],
             fl["transaction_date"],
-            fl["transaction_type"] or "",
-            fl["narration"] or "",
-            fl["debit"],
-            fl["credit"],
-            fl["balance"],
+            fl.get("transaction_type"),
+            fl.get("narration"),
+            fl.get("debit"),
+            fl.get("credit"),
+            fl.get("balance"),
         )
         if sig in existing_ledger_sigs:
             continue
