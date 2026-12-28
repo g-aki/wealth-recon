@@ -45,6 +45,28 @@ def test_health_endpoint():
     assert res.json() == {"status": "ok"}
 
 
+def test_sync_defaults_to_non_destructive():
+    client = TestClient(app)
+    calls = []
+
+    def _fake_ingest(force_reparse=False, platform="All", asset_type="All", user_id=1):
+        calls.append({"force_reparse": force_reparse, "platform": platform, "asset_type": asset_type, "user_id": user_id})
+        return []
+
+    with patch("app.routers.users_ingest.ingest_directory", side_effect=_fake_ingest):
+        res_default = client.post("/api/ingest/sync?user_id=1")
+        res_force = client.post("/api/ingest/sync?user_id=1&platform=Bank&force=true")
+
+    assert res_default.status_code == 200
+    assert res_default.json()["force"] is False
+    assert calls[0]["force_reparse"] is False
+
+    assert res_force.status_code == 200
+    assert res_force.json()["force"] is True
+    assert calls[1]["force_reparse"] is True
+    assert calls[1]["platform"] == "Bank"
+
+
 def test_epf_eligibility_masks_member_ids_in_api_response():
     synthetic_summary = {
         "has_epf": True,

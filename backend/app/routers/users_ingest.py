@@ -419,7 +419,7 @@ def sync_all_files(
     user_id: int = Query(default=1),
     platform: str = Query(default="All"),
     asset_type: str = Query(default="All"),
-    force: bool = Query(default=True),
+    force: bool = Query(default=False),
 ):
     results = ingest_directory(force_reparse=force, platform=platform, asset_type=asset_type, user_id=user_id)
     imported_count = sum(1 for r in results if r["status"] == "imported")

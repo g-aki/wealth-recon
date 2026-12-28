@@ -63,22 +63,31 @@ export default function App() {
   const [syncMenuOpen, setSyncMenuOpen] = useState(false);
   const [syncPlatform, setSyncPlatform] = useState("All");
   const [syncAssetType, setSyncAssetType] = useState("All");
+  const [syncForce, setSyncForce] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const handleSync = async () => {
+    if (syncForce) {
+      const confirmed = window.confirm(
+        `Force re-parse will delete and rebuild imported rows for Platform: ${syncPlatform}, Asset: ${syncAssetType}. Any manual review edits in this scope may be overwritten. Continue?`
+      );
+      if (!confirmed) return;
+    }
+    const useForce = syncForce;
     setSyncing(true);
     setSyncMenuOpen(false);
+    setSyncForce(false);
     setSyncMessage(null);
     try {
       const params = new URLSearchParams({
         user_id: String(activeUserId),
         platform: syncPlatform,
         asset_type: syncAssetType,
-        force: "true",
+        force: useForce ? "true" : "false",
       });
       const data = await apiPost<{ imported_files: number }>(`/api/ingest/sync?${params.toString()}`);
       setSyncMessage(
-        `Re-synced ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
+        `${useForce ? "Force re-synced" : "Synced"} ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
       );
       await fetchUsers();
       await fetchAll(activeUserId);
@@ -167,7 +176,7 @@ export default function App() {
             {syncMenuOpen && (
               <div className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Force Re-Parse Scope
+                  Sync Scope
                 </div>
                 <div className="mt-3 space-y-3">
                   <div>
@@ -201,12 +210,30 @@ export default function App() {
                       <option value="Fund Ledger">Fund Ledger</option>
                     </select>
                   </div>
+                  <label className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncForce}
+                      onChange={(e) => setSyncForce(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-600 bg-slate-900 text-amber-500 focus:ring-amber-500"
+                    />
+                    <span>
+                      <span className="font-medium text-white">Force re-parse</span>
+                      <span className="block text-slate-400">
+                        {syncForce
+                          ? "Deletes and rebuilds imported rows in this scope (confirmation required)."
+                          : "Off by default: only imports new/unseen files."}
+                      </span>
+                    </span>
+                  </label>
                   <button
                     onClick={handleSync}
                     disabled={syncing}
-                    className="w-full rounded-lg bg-sky-600 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                    className={`w-full rounded-lg py-2 text-sm font-medium text-white disabled:opacity-50 ${
+                      syncForce ? "bg-amber-600 hover:bg-amber-500" : "bg-sky-600 hover:bg-sky-500"
+                    }`}
                   >
-                    Run Re-sync
+                    {syncForce ? "Force Re-sync" : "Run Sync"}
                   </button>
                 </div>
               </div>
