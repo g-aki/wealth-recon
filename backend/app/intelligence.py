@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import date
+import logging
 from typing import Any, Dict, List, Optional
 
 from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.compare import get_holding_horizon_analysis
 from app.fx_rates import get_fx_resolver
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_TARGETS: Dict[str, float] = {
@@ -259,19 +262,19 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
                 }
             )
 
-    # Illustrative India LTCG (12.5% above 1.25L) & 30% STCG slab estimate on US gains
-    est_tax_if_sold_today = max(0.0, (est_lt_gain_inr - 125000.0) * 0.125) + (est_st_gain_inr * 0.30)
+    # Illustrative India LTCG (12.5%, no s.112A 1.25L exemption for foreign shares) & 30% STCG slab estimate on US gains
+    est_tax_if_sold_today = max(0.0, est_lt_gain_inr * 0.125) + max(0.0, est_st_gain_inr * 0.30)
 
     # Also include Indian Equity/MF ST vs LT unrealized gains via existing holding-horizon engine
     in_lt_gain_inr = 0.0
     in_st_gain_inr = 0.0
     try:
         horizon = get_holding_horizon_analysis(user_id=user_id)
-        overall_h = (horizon.get("by_platform") or {}).get("All") or {}
-        in_lt_gain_inr = float((overall_h.get("long_term") or {}).get("unrealized_pnl") or 0.0)
-        in_st_gain_inr = float((overall_h.get("short_term") or {}).get("unrealized_pnl") or 0.0)
-    except Exception:
-        pass
+        overall_h = (horizon.get("summary") or {}).get("All") or {}
+        in_lt_gain_inr = float(overall_h.get("lt_pnl") or 0.0)
+        in_st_gain_inr = float(overall_h.get("st_pnl") or 0.0)
+    except Exception as exc:
+        logger.warning("Failed to load holding horizon analysis for user %s: %s", user_id, exc)
 
     combined_lt_gain = max(0.0, est_lt_gain_inr + in_lt_gain_inr)
     est_india_tax = max(0.0, (in_lt_gain_inr - 125000.0) * 0.125) + max(0.0, in_st_gain_inr * 0.20)

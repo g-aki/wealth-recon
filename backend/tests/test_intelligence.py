@@ -1,5 +1,6 @@
 """Phase 5 unit tests: MF/Equity Overlap & Portfolio Rebalancing Engine."""
 
+from datetime import date, timedelta
 import sys
 from pathlib import Path
 
@@ -7,7 +8,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.intelligence import compute_overlap_from_records, compute_rebalance_plan  # noqa: E402
+from app import intelligence  # noqa: E402
+from app.fx_rates import FxRateResolver  # noqa: E402
+from app.intelligence import (  # noqa: E402
+    compute_overlap_from_records,
+    compute_rebalance_plan,
+    compute_tax_harvesting_simulation,
+)
 
 
 def test_compute_overlap_direct_and_mf_without_double_counting():
@@ -59,3 +66,112 @@ def test_rebalance_fresh_investment_and_buy_sell():
 
     with pytest.raises(ValueError):
         compute_rebalance_plan(current, {"Indian Equity": 50.0, "US Equity": 40.0})
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, in_rows, us_rows):
+        self._in_rows = in_rows
+        self._us_rows = us_rows
+
+    def execute(self, sql, _params=()):
+        if "FROM consolidated_holdings" in sql:
+            return _FakeResult(self._in_rows)
+        if "FROM us_stock_lots" in sql:
+            return _FakeResult(self._us_rows)
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+
+def test_tax_harvesting_simulation_india_keys_and_no_us_112a_exemption(monkeypatch):
+    today = date.today()
+    old_acq = today - timedelta(days=900)  # > 2 years (long term for US shares)
+    new_acq = today - timedelta(days=100)  # < 2 years (short term for US shares)
+
+    fx = FxRateResolver(
+        [
+            {"rate_date": old_acq.isoformat(), "tt_buy": 80.0, "tt_sell": 81.0},
+            {"rate_date": new_acq.isoformat(), "tt_buy": 80.0, "tt_sell": 81.0},
+            {"rate_date": today.isoformat(), "tt_buy": 80.0, "tt_sell": 81.0},
+        ]
+    )
+    monkeypatch.setattr(intelligence, "get_fx_resolver", lambda _ccy="USD": fx)
+
+    # Match exact shape returned by app.compare.get_holding_horizon_analysis
+    monkeypatch.setattr(
+        intelligence,
+        "get_holding_horizon_analysis",
+        lambda user_id=1: {
+            "cutoff_date": (today - timedelta(days=365)).isoformat(),
+            "summary": {
+                "All": {
+                    "lt_invested": 300000.0,
+                    "lt_current": 525000.0,
+                    "lt_pnl": 225000.0,
+                    "lt_pct": 70.0,
+                    "st_invested": 100000.0,
+                    "st_current": 150000.0,
+                    "st_pnl": 50000.0,
+                    "st_pct": 30.0,
+                    "unclassified_current": 0.0,
+                }
+            },
+            "items": [],
+        },
+    )
+
+    conn = _FakeConn(
+        in_rows=[
+            {
+                "source_system": "Zerodha",
+                "asset_class": "Equity",
+                "instrument_name": "SAMPLE CO",
+                "symbol": "SAMPLE",
+                "invested_value": 100000.0,
+                "current_value": 90000.0,
+                "unrealized_pnl": -10000.0,
+            }
+        ],
+        us_rows=[
+            # US LT gain = (2250 - 1000) * 80 = 100,000 INR -> taxed at 12.5% WITHOUT 1.25L exemption = 12,500 INR
+            {
+                "symbol": "ACME",
+                "broker_platform": "Fidelity",
+                "share_source": "RS",
+                "acquired_date": old_acq,
+                "quantity": 10,
+                "cost_basis": 1000.0,
+                "market_value": 2250.0,
+                "gain_loss": 1250.0,
+            },
+            # US ST gain = (1250 - 1000) * 80 = 20,000 INR -> taxed at 30% = 6,000 INR
+            {
+                "symbol": "ACME",
+                "broker_platform": "Fidelity",
+                "share_source": "RS",
+                "acquired_date": new_acq,
+                "quantity": 5,
+                "cost_basis": 1000.0,
+                "market_value": 1250.0,
+                "gain_loss": 250.0,
+            },
+        ],
+    )
+
+    res = compute_tax_harvesting_simulation(conn, user_id=1)
+    summary = res["summary"]
+    assert summary["us_lt_unrealized_gain_inr"] == 100000.0
+    assert summary["us_st_unrealized_gain_inr"] == 20000.0
+    assert summary["estimated_tax_on_us_gains_inr"] == 18500.0
+    assert summary["india_lt_unrealized_gain_inr"] == 225000.0
+    assert summary["india_st_unrealized_gain_inr"] == 50000.0
+    assert summary["combined_lt_unrealized_gain_inr"] == 325000.0
+    # India LT tax: (225,000 - 125,000) * 0.125 = 12,500; India ST tax: 50,000 * 0.20 = 10,000
+    assert summary["estimated_tax_on_india_gains_inr"] == 22500.0
+    assert summary["harvestable_loss_inr"] == 10000.0
