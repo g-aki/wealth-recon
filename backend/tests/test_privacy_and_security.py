@@ -13,7 +13,7 @@ from app.privacy import mask_identifier  # noqa: E402
 
 
 def test_upload_batch_id_rejects_path_traversal():
-    client = TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False)
 
     for bad_batch in ("../../etc", "abc", "../staging", "1234-5678"):
         r1 = client.delete(f"/api/users/1/upload/preview/{bad_batch}")
@@ -30,6 +30,16 @@ def test_upload_batch_id_rejects_path_traversal():
             json={"batch_id": bad_batch, "approved_files": []},
         )
         assert r3.status_code == 400
+
+
+def test_trusted_host_rejects_non_local_hosts():
+    # Default TestClient host ("testserver") must be rejected
+    assert TestClient(app).get("/api/health").status_code == 400
+    # DNS rebinding / external Host header must be rejected
+    assert TestClient(app, base_url="http://evil.example").get("/api/health").status_code == 400
+    # Local loopback hosts with or without port must be allowed
+    assert TestClient(app, base_url="http://localhost:8000").get("/api/health").status_code == 200
+    assert TestClient(app, base_url="http://127.0.0.1:8000").get("/api/health").status_code == 200
 
 
 def test_cors_restricted_to_local_origins():

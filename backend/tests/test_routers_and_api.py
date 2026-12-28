@@ -39,14 +39,14 @@ def test_all_domain_routers_mounted():
 
 
 def test_health_endpoint():
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     res = client.get("/api/health")
     assert res.status_code == 200
     assert res.json() == {"status": "ok"}
 
 
 def test_sync_defaults_to_non_destructive():
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     calls = []
 
     def _fake_ingest(force_reparse=False, platform="All", asset_type="All", user_id=1):
@@ -68,7 +68,7 @@ def test_sync_defaults_to_non_destructive():
 
 
 def test_sync_reports_error_files_and_aborted_replace():
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     fake_results = [
         {"filename": "bad.pdf", "status": "error", "error": "unreadable pdf"},
     ]
@@ -135,7 +135,7 @@ def test_epf_eligibility_masks_member_ids_in_api_response():
         ],
     }
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     with patch("app.routers.us_epf.get_epf_summary", return_value=synthetic_summary):
         res = client.get("/api/epf/eligibility?user_id=1&calculation_date=2026-12-01")
     assert res.status_code == 200
@@ -391,7 +391,7 @@ def test_remove_salary_record_api_deletes_file_after_commit(tmp_path):
         patch.object(salary_router, "get_connection", return_value=_Conn()),
         patch.object(salary_router, "delete_salary_record", side_effect=_fake_delete),
     ):
-        res = TestClient(app).delete("/api/users/1/salary/records/7")
+        res = TestClient(app, base_url="http://127.0.0.1").delete("/api/users/1/salary/records/7")
 
     assert res.status_code == 200
     assert res.json() == {"deleted": True, "deleted_files": 1}
@@ -467,7 +467,7 @@ def test_commit_staged_upload_keeps_both_versions_with_same_filename(tmp_path):
         patch.object(ui_mod, "persist_parsed_statement", side_effect=_fake_persist),
         patch.object(ui_mod, "reconcile_paytm_demat_cost_basis", return_value=None),
     ):
-        res = TestClient(app).post("/api/users/1/upload/commit", json=payload)
+        res = TestClient(app, base_url="http://127.0.0.1").post("/api/users/1/upload/commit", json=payload)
 
     assert res.status_code == 200
     assert res.json()["imported_files"] == 1

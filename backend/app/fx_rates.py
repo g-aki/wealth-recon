@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.db import get_connection
 
 
-SBI_CSV_PATH = Path(__file__).resolve().parents[1] / "data" / "sbi_tt_usd_inr.csv"
+SBI_CSV_PATH = Path(__file__).resolve().parent / "resources" / "sbi_tt_usd_inr.csv"
 _FX_SEEDED = False
 
 
@@ -37,7 +37,11 @@ def ensure_fx_rates_seeded(force: bool = False) -> None:
             """
         )
         cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM fx_rates WHERE currency = 'USD'").fetchone()
-        if cnt_row and int(cnt_row["cnt"]) == 0 and SBI_CSV_PATH.exists():
+        if cnt_row and int(cnt_row["cnt"]) == 0:
+            if not SBI_CSV_PATH.exists():
+                raise FileNotFoundError(
+                    f"Required SBI TT USD/INR seed file not found: {SBI_CSV_PATH}"
+                )
             rows_to_insert: List[Tuple[str, str, str]] = []
             with SBI_CSV_PATH.open("r", encoding="utf-8") as f:
                 for row in csv.DictReader(f):
@@ -46,15 +50,18 @@ def ensure_fx_rates_seeded(force: bool = False) -> None:
                     sell_s = (row.get("TT SELL") or "").strip()
                     if dt_s and buy_s and sell_s:
                         rows_to_insert.append((dt_s, buy_s, sell_s))
-            if rows_to_insert:
-                conn.executemany(
-                    """
-                    INSERT INTO fx_rates (rate_date, currency, tt_buy, tt_sell, source)
-                    VALUES (?, 'USD', ?, ?, 'SBI_TT')
-                    ON CONFLICT (rate_date, currency, source) DO NOTHING
-                    """,
-                    rows_to_insert,
+            if not rows_to_insert:
+                raise ValueError(
+                    f"SBI TT USD/INR seed file contains no valid rate rows: {SBI_CSV_PATH}"
                 )
+            conn.executemany(
+                """
+                INSERT INTO fx_rates (rate_date, currency, tt_buy, tt_sell, source)
+                VALUES (?, 'USD', ?, ?, 'SBI_TT')
+                ON CONFLICT (rate_date, currency, source) DO NOTHING
+                """,
+                rows_to_insert,
+            )
         conn.commit()
         _FX_SEEDED = True
     finally:

@@ -3,6 +3,7 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.db import init_db
 from app.fx_rates import ensure_fx_rates_seeded
@@ -31,6 +32,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Wealth Recon API", version="0.2.0", lifespan=lifespan)
+
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["localhost", "127.0.0.1"],
+)
 
 app.add_middleware(
     CORSMiddleware,

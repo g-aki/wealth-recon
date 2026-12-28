@@ -12,7 +12,7 @@
 - **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
 - **EPF Consolidation, Interest Audit & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, validates credited interest per FY against EPFO's monthly opening-balance formula (**Interest Audit**), calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility, and masks sensitive identifiers (`uan`, `member_id`) in API responses.
 - **Salary & Payslip Analytics:** Parses multi-employer payslips (with masked PAN, UAN, bank account, and employee IDs), reconciles net pay against bank credits and RSU/ESPP perquisites against US stock lots, and detects payroll anomalies.
-- **Foreign Stocks, Capital Gains, Dividends & SBI TT FX:** Tracks Schwab/Fidelity lots & ESPP, computes **Unrealized & FIFO Realized Capital Gains** (India **2-year** ST/LT rule in USD & INR), parses **Fidelity NetBenefits Dividend & NRA Withholding Tax PDFs**, and converts cost basis/dividends using historical **SBI TT Buy** card rates.
+- **Foreign Stocks, Dividends & SBI TT FX:** Tracks Schwab/Fidelity lots & ESPP, computes **Unrealized Capital Gains** (India **2-year** ST/LT rule in USD & INR; US sale/realized-gain parsing is not yet supported), parses **Fidelity NetBenefits Dividend & NRA Withholding Tax PDFs**, and converts cost basis/dividends using historical **SBI TT Buy** card rates.
 - **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day** (India) ST/LT horizons, and flags missing statement timelines (including a **Bank × Financial Year** coverage matrix) across brokers, banks, and EPF.
 - **Multi-User, Themeable & Export Ready:** Isolated per-user vaults and PostgreSQL records, Light/Dark theme toggle with theme-aware charts (`ChartTooltip`), standardized tabular typography, expandable tables with pagination (`10/25/50/100/250`), checkbox multi-select filters, and CSV export on every table.
 
@@ -53,7 +53,7 @@ wealth-recon/
 │   │   ├── wealth_history.py        # Historical wealth snapshots & attribution
 │   │   ├── intelligence.py          # Rebalancing, tax simulation, overlap & disclosures
 │   │   ├── planning.py              # Financial planning & goal tracking
-│   │   ├── forecasting.py           # Monte Carlo / deterministic wealth forecasting
+│   │   ├── forecasting.py           # Deterministic wealth forecasting & stress testing
 │   │   ├── corporate_actions.py     # Corporate actions tracking & reconciliation
 │   │   ├── data_quality.py          # Automated data-quality scanner & issue management
 │   │   ├── fx_rates.py              # Binary-search historical SBI TT Buy / TT Sell USD-INR lookup

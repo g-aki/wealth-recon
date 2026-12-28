@@ -148,7 +148,7 @@ Tax-lot-level holdings for Charles Schwab & Fidelity (Equity, ETF, RSU, ESPP).
 | `currency` | `TEXT` | `NOT NULL DEFAULT 'USD'` | Currency |
 
 ### `fx_rates`
-Historical SBI TT Buy / TT Sell USD→INR card rates (`backend/data/sbi_tt_usd_inr.csv` + manual upserts).
+Historical SBI TT Buy / TT Sell USD→INR card rates (`backend/app/resources/sbi_tt_usd_inr.csv` + manual upserts).
 
 | Column | Type | Constraints / Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -217,7 +217,7 @@ Multi-employer EPFO passbook ledger entries.
 | `balance_sheet_items` | Off-broker assets, liabilities & insurance policies | `user_id`, `category` (`FIXED_INCOME`/`RETIREMENT`/`LIABILITY`/`INSURANCE`/`REAL_ESTATE`/`GOLD`), `sub_type`, `name`, `principal_or_cost`, `current_value`, `outstanding_balance`, `interest_rate`, `maturity_date`, `coverage_amount`, `nominee_name`, `metadata_json` (`JSONB`) |
 | `fund_disclosures` | Mutual fund / ETF underlying stock weights for overlap | `user_id`, `fund_name`, `fund_isin`, `disclosure_date`, `stock_name`, `stock_isin`, `stock_symbol`, `sector`, `weight_pct` |
 | `allocation_targets` | User target asset-class weights for rebalancing | `user_id`, `bucket_name`, `target_pct`, `UNIQUE (user_id, bucket_name)` |
-| `financial_goals` | Goal targets & Monte-Carlo/deterministic projections | `user_id`, `name`, `category`, `target_amount`, `target_date`, `allocated_corpus`, `monthly_contribution`, `annual_step_up_pct`, `expected_return_pct`, `inflation_pct`, `earmarked_bucket` |
+| `financial_goals` | Goal targets & deterministic projections | `user_id`, `name`, `category`, `target_amount`, `target_date`, `allocated_corpus`, `monthly_contribution`, `annual_step_up_pct`, `expected_return_pct`, `inflation_pct`, `earmarked_bucket` |
 | `in_app_alerts` | Maturity, expiry, and compliance alerts | `user_id`, `alert_key`, `category`, `title`, `due_date`, `severity`, `status` (`OPEN`/`DISMISSED`), `UNIQUE (user_id, alert_key)` |
 | `saved_reports` | Saved custom wealth report configurations | `user_id`, `name`, `filters_json` (`JSONB`), `sections_json` (`JSONB`) |
 

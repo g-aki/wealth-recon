@@ -15,6 +15,9 @@ private_docs/
 *.sqlite
 *.sqlite3
 
+# Track public historical SBI TT USD/INR reference seed (no PII)
+!backend/app/resources/sbi_tt_usd_inr.csv
+
 # Python
 backend/.venv/
 .venv/

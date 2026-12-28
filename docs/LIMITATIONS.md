@@ -21,6 +21,8 @@ This document summarizes current operational, parser, calculation, and security 
 ## 3. Known Calculation Limitations
 
 - **No Live Market Price or Live FX Feed:** Foreign equity INR conversions use seeded historical SBI TT Buy/Sell rates in `backend/app/fx_rates.py` (`fx_rates` table). Portfolio valuations reflect prices from your latest ingested statements or manually recorded `historical_prices`.
+- **No US Realized-Gain Parsing Yet:** Current US parsers import holdings lots and dividend/withholding PDFs, not `SELL` executions; US capital gains views reflect unrealized lots only.
+- **Deterministic Forecasting Only:** `backend/app/forecasting.py` computes deterministic growth projections and scenario stress tests; probabilistic Monte Carlo simulation is not yet implemented.
 - **Unmatched Sell / Timeline Gaps:** FIFO capital gains and 3-way cashflow audits depend on complete historical statement uploads; missing quarters or prior-FY tradebooks are flagged as unmatched sells or timeline gaps rather than estimated.
 
 ---

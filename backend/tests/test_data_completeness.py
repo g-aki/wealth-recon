@@ -84,7 +84,7 @@ def test_data_completeness_summary_complete_vs_attention_needed():
 def test_data_completeness_api_endpoint():
     fake_conn = _FakeCompletenessConn(issues=[], pending_ca=0, us_lots=0, fx_rates=1)
     with patch("app.routers.audit_analytics.get_connection", return_value=fake_conn):
-        res = TestClient(app).get("/api/data-quality/completeness?user_id=1")
+        res = TestClient(app, base_url="http://127.0.0.1").get("/api/data-quality/completeness?user_id=1")
     assert res.status_code == 200
     assert res.json()["completeness_status"] == "COMPLETE"
 

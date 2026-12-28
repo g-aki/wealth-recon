@@ -182,3 +182,28 @@ def test_corporate_actions_split_and_partial_sell_cost_basis():
     assert pos["adjusted_net_qty"] == 15.0
     assert pos["adjusted_cost_basis"] == 750.0
     assert len(pos["applied_actions"]) == 1
+
+
+def test_fx_seed_path_outside_data_and_fails_loudly_when_missing(tmp_path, monkeypatch):
+    import pytest
+    from app import fx_rates
+
+    assert "data" not in fx_rates.SBI_CSV_PATH.parts
+    assert fx_rates.SBI_CSV_PATH.name == "sbi_tt_usd_inr.csv"
+    assert fx_rates.SBI_CSV_PATH.exists()
+
+    class _Cur:
+        def fetchone(self):
+            return {"cnt": 0}
+
+    class _Conn:
+        def execute(self, _sql, _params=None):
+            return _Cur()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(fx_rates, "get_connection", lambda: _Conn())
+    monkeypatch.setattr(fx_rates, "SBI_CSV_PATH", tmp_path / "missing.csv")
+    with pytest.raises(FileNotFoundError, match="missing.csv"):
+        fx_rates.ensure_fx_rates_seeded(force=True)
