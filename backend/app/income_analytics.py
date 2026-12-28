@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
+import logging
 from typing import Any, Dict, List
 
 from app.fx_rates import get_fx_resolver
+
+logger = logging.getLogger(__name__)
+DEFAULT_USD_INR_RATE = Decimal("85.00")
+
+
+def _r2(val: Decimal) -> float:
+    return float(val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _r4(val: Decimal) -> float:
+    return float(val.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
 
 
 def _indian_fy(d_str: str) -> str:
@@ -22,14 +35,14 @@ def compute_dividend_summary(
     fx_resolver=None,
 ) -> Dict[str, Any]:
     """Pure dividend & withholding-tax aggregator across Indian and US statements."""
-    by_fy: Dict[str, Dict[str, float]] = {}
+    by_fy: Dict[str, Dict[str, Decimal]] = {}
     by_instrument: Dict[str, Dict[str, Any]] = {}
     events: List[Dict[str, Any]] = []
 
-    total_in_gross = 0.0
-    total_us_gross_usd = 0.0
-    total_us_wht_usd = 0.0
-    total_inr_net = 0.0
+    total_in_gross = Decimal("0")
+    total_us_gross_usd = Decimal("0")
+    total_us_wht_usd = Decimal("0")
+    total_inr_net = Decimal("0")
 
     for r in tx_rows:
         ttype = str(r.get("transaction_type") or "").upper()
@@ -40,21 +53,32 @@ def compute_dividend_summary(
         exec_date = str(r.get("execution_date") or "")
         fy = _indian_fy(exec_date)
         inst = str(r.get("instrument_name") or r.get("symbol") or "Unknown")
-        amt = abs(float(r.get("gross_amount") or 0))
+        amt = Decimal(str(r.get("gross_amount") or 0))
 
-        rate = 1.0
+        rate = Decimal("1")
         if currency == "USD" and fx_resolver is not None:
             try:
                 d_obj = datetime.strptime(exec_date[:10], "%Y-%m-%d").date()
-                rate, _ = fx_resolver.resolve(d_obj, "tt_buy", 85.0)
-            except Exception:
-                rate = 85.0
+                resolved_rate, _matched_date, _match_status = fx_resolver.resolve(
+                    d_obj, "tt_buy", DEFAULT_USD_INR_RATE
+                )
+                rate = Decimal(str(resolved_rate))
+            except Exception as exc:
+                logger.warning(
+                    "Falling back to default USD/INR rate for dividend on %s: %s",
+                    exec_date,
+                    exc,
+                )
+                rate = DEFAULT_USD_INR_RATE
         elif currency == "USD":
-            rate = 85.0
+            rate = DEFAULT_USD_INR_RATE
 
         amt_inr = amt * rate
 
-        fy_bucket = by_fy.setdefault(fy, {"gross_inr": 0.0, "tax_withheld_inr": 0.0, "net_inr": 0.0})
+        fy_bucket = by_fy.setdefault(
+            fy,
+            {"gross_inr": Decimal("0"), "tax_withheld_inr": Decimal("0"), "net_inr": Decimal("0")},
+        )
         inst_key = f"{market}:{inst}"
         inst_bucket = by_instrument.setdefault(
             inst_key,
@@ -62,10 +86,10 @@ def compute_dividend_summary(
                 "instrument_name": inst,
                 "market": market,
                 "currency": currency,
-                "gross_native": 0.0,
-                "tax_withheld_native": 0.0,
-                "net_native": 0.0,
-                "net_inr": 0.0,
+                "gross_native": Decimal("0"),
+                "tax_withheld_native": Decimal("0"),
+                "net_native": Decimal("0"),
+                "net_inr": Decimal("0"),
                 "events_count": 0,
             },
         )
@@ -82,7 +106,7 @@ def compute_dividend_summary(
                 total_us_gross_usd += amt
             else:
                 total_in_gross += amt
-        else:  # TAX_WITHHOLDING
+        else:  # TAX_WITHHOLDING (+ve = withheld tax, -ve = refund/adjustment)
             fy_bucket["tax_withheld_inr"] += amt_inr
             fy_bucket["net_inr"] -= amt_inr
             inst_bucket["tax_withheld_native"] += amt
@@ -100,9 +124,9 @@ def compute_dividend_summary(
                 "currency": currency,
                 "instrument_name": inst,
                 "transaction_type": ttype,
-                "amount_native": round(amt, 2),
-                "fx_rate": round(rate, 4),
-                "amount_inr": round(amt_inr, 2),
+                "amount_native": _r2(amt),
+                "fx_rate": _r4(rate),
+                "amount_inr": _r2(amt_inr),
                 "source_system": r.get("source_system"),
             }
         )
@@ -110,9 +134,9 @@ def compute_dividend_summary(
     fy_list = [
         {
             "financial_year": k,
-            "gross_inr": round(v["gross_inr"], 2),
-            "tax_withheld_inr": round(v["tax_withheld_inr"], 2),
-            "net_inr": round(v["net_inr"], 2),
+            "gross_inr": _r2(v["gross_inr"]),
+            "tax_withheld_inr": _r2(v["tax_withheld_inr"]),
+            "net_inr": _r2(v["net_inr"]),
         }
         for k, v in sorted(by_fy.items(), reverse=True)
     ]
@@ -121,10 +145,10 @@ def compute_dividend_summary(
         [
             {
                 **v,
-                "gross_native": round(v["gross_native"], 2),
-                "tax_withheld_native": round(v["tax_withheld_native"], 2),
-                "net_native": round(v["net_native"], 2),
-                "net_inr": round(v["net_inr"], 2),
+                "gross_native": _r2(v["gross_native"]),
+                "tax_withheld_native": _r2(v["tax_withheld_native"]),
+                "net_native": _r2(v["net_native"]),
+                "net_inr": _r2(v["net_inr"]),
             }
             for v in by_instrument.values()
         ],
@@ -134,11 +158,11 @@ def compute_dividend_summary(
 
     return {
         "summary": {
-            "india_gross_inr": round(total_in_gross, 2),
-            "us_gross_usd": round(total_us_gross_usd, 2),
-            "us_withholding_tax_usd": round(total_us_wht_usd, 2),
-            "us_net_usd": round(total_us_gross_usd - total_us_wht_usd, 2),
-            "total_net_inr": round(total_inr_net, 2),
+            "india_gross_inr": _r2(total_in_gross),
+            "us_gross_usd": _r2(total_us_gross_usd),
+            "us_withholding_tax_usd": _r2(total_us_wht_usd),
+            "us_net_usd": _r2(total_us_gross_usd - total_us_wht_usd),
+            "total_net_inr": _r2(total_inr_net),
             "events_count": len(events),
         },
         "by_financial_year": fy_list,

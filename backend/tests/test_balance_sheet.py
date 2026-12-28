@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.balance_sheet import compute_balance_sheet_totals, get_registry_metadata  # noqa: E402
+from app.fx_rates import FxRateResolver  # noqa: E402
 from app.income_analytics import compute_dividend_summary, compute_stock_comp_summary  # noqa: E402
 
 
@@ -70,6 +71,85 @@ def test_compute_dividend_summary_india_and_us():
     assert res["summary"]["us_net_usd"] == 75.0
     # 1500 + 75 * 85 = 7875.0
     assert res["summary"]["total_net_inr"] == 7875.0
+
+
+def test_compute_dividend_summary_real_fx_resolver_and_refund_sign():
+    resolver = FxRateResolver(
+        [
+            {"rate_date": "2025-06-15", "tt_buy": 83.50, "tt_sell": 84.50},
+            {"rate_date": "2025-06-20", "tt_buy": 86.25, "tt_sell": 87.25},
+        ]
+    )
+    txs = [
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "DIVIDEND",
+            "gross_amount": "100.00",
+            "execution_date": "2025-06-15",
+            "source_system": "US_Fidelity",
+        },
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "TAX_WITHHOLDING",
+            "gross_amount": "25.00",
+            "execution_date": "2025-06-15",
+            "source_system": "US_Fidelity",
+        },
+        {
+            # Negative TAX_WITHHOLDING represents a refund/adjustment
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "TAX_WITHHOLDING",
+            "gross_amount": "-5.00",
+            "execution_date": "2025-06-20",
+            "source_system": "US_Fidelity",
+        },
+    ]
+    res = compute_dividend_summary(txs, fx_resolver=resolver)
+    assert res["summary"]["us_gross_usd"] == 100.0
+    assert res["summary"]["us_withholding_tax_usd"] == 20.0
+    assert res["summary"]["us_net_usd"] == 80.0
+    # 100 * 83.50 - 25 * 83.50 + 5 * 86.25 = 8350 - 2087.50 + 431.25 = 6693.75
+    assert res["summary"]["total_net_inr"] == 6693.75
+    assert res["events"][0]["fx_rate"] == 83.5
+    assert res["events"][2]["amount_native"] == -5.0
+    assert res["events"][2]["fx_rate"] == 86.25
+    assert res["events"][2]["amount_inr"] == -431.25
+    assert res["by_financial_year"][0]["tax_withheld_inr"] == 1656.25
+    assert res["by_financial_year"][0]["net_inr"] == 6693.75
+
+
+def test_compute_dividend_summary_preserves_negative_dividend_reversal():
+    resolver = FxRateResolver([{"rate_date": "2025-06-15", "tt_buy": 84.00, "tt_sell": 85.00}])
+    txs = [
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "DIVIDEND",
+            "gross_amount": 50.0,
+            "execution_date": "2025-06-15",
+            "source_system": "US_Fidelity",
+        },
+        {
+            "market": "US",
+            "currency": "USD",
+            "instrument_name": "ACME",
+            "transaction_type": "DIVIDEND",
+            "gross_amount": -10.0,
+            "execution_date": "2025-06-15",
+            "source_system": "US_Fidelity",
+        },
+    ]
+    res = compute_dividend_summary(txs, fx_resolver=resolver)
+    assert res["summary"]["us_gross_usd"] == 40.0
+    assert res["summary"]["us_net_usd"] == 40.0
+    assert res["summary"]["total_net_inr"] == 3360.0
 
 
 def test_compute_stock_comp_summary():
