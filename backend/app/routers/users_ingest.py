@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-from app.db import get_connection
+from app.db import get_active_data_dir, get_connection
 from app.ingest import (
     DATA_DIR,
     _US_LOT_SNAPSHOT_TYPES,
@@ -111,7 +111,7 @@ def create_user(payload: CreateUserRequest):
         )
         conn.commit()
         user_id = cur.lastrowid
-        (DATA_DIR / "users" / slug).mkdir(parents=True, exist_ok=True)
+        (get_active_data_dir(DATA_DIR) / "users" / slug).mkdir(parents=True, exist_ok=True)
         row = conn.execute(
             "SELECT id, name, slug, email, created_at FROM users WHERE id = ?",
             (user_id,),
@@ -131,7 +131,7 @@ def delete_user(user_id: int):
         slug = row["slug"]
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         conn.commit()
-        user_dir = DATA_DIR / "users" / slug
+        user_dir = get_active_data_dir(DATA_DIR) / "users" / slug
         if user_dir.exists():
             shutil.rmtree(user_dir, ignore_errors=True)
         return {"deleted": user_id}
@@ -195,7 +195,7 @@ async def upload_user_statements(
 ):
     slug = get_user_slug(user_id)
     safe_platform = re.sub(r"[^a-zA-Z0-9_-]+", "_", platform.strip()) or "Auto"
-    dest_dir = DATA_DIR / "users" / slug / safe_platform
+    dest_dir = get_active_data_dir(DATA_DIR) / "users" / slug / safe_platform
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     overrides_dict: Dict[str, str] = {}
@@ -276,7 +276,7 @@ async def preview_user_statements(
     """Stage uploaded files and return parsed rows for user review/editing before DB commit."""
     slug = get_user_slug(user_id)
     batch_id = uuid.uuid4().hex
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / batch_id
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     overrides_dict: Dict[str, str] = {}
@@ -363,12 +363,12 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
         raise HTTPException(status_code=400, detail="Invalid batch_id")
 
     slug = get_user_slug(user_id)
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / req.batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / req.batch_id
     if not staging_dir.exists():
         raise HTTPException(status_code=404, detail="Staging batch not found or already finalized")
 
     safe_platform = re.sub(r"[^a-zA-Z0-9_-]+", "_", req.platform.strip()) or "Auto"
-    dest_dir = DATA_DIR / "users" / slug / safe_platform
+    dest_dir = get_active_data_dir(DATA_DIR) / "users" / slug / safe_platform
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     conn = get_connection()
@@ -453,7 +453,7 @@ def discard_staged_statements(user_id: int, batch_id: str):
     if not re.fullmatch(r"[a-fA-F0-9]{16,64}", batch_id):
         raise HTTPException(status_code=400, detail="Invalid batch_id")
     slug = get_user_slug(user_id)
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / batch_id
     shutil.rmtree(staging_dir, ignore_errors=True)
     return {"discarded": True, "batch_id": batch_id}
 

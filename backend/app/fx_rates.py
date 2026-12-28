@@ -9,17 +9,19 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.db import get_connection
+from app.db import get_connection, get_current_db_mode
 
 
 SBI_CSV_PATH = Path(__file__).resolve().parent / "resources" / "sbi_tt_usd_inr.csv"
 _FX_SEEDED = False
+_FX_SEEDED_MODES: set[str] = set()
 
 
 def ensure_fx_rates_seeded(force: bool = False) -> None:
-    """Idempotently create fx_rates table and load official SBI TT CSV rates when empty."""
+    """Idempotently create fx_rates table and load official SBI TT CSV rates when empty (per DB mode)."""
     global _FX_SEEDED
-    if _FX_SEEDED and not force:
+    mode = get_current_db_mode()
+    if not force and (mode in _FX_SEEDED_MODES or (mode == "primary" and _FX_SEEDED)):
         return
     conn = get_connection()
     try:
@@ -63,7 +65,9 @@ def ensure_fx_rates_seeded(force: bool = False) -> None:
                 rows_to_insert,
             )
         conn.commit()
-        _FX_SEEDED = True
+        _FX_SEEDED_MODES.add(mode)
+        if mode == "primary":
+            _FX_SEEDED = True
     finally:
         conn.close()
 

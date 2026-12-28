@@ -1,9 +1,11 @@
+from contextvars import ContextVar, Token
 import datetime
 import os
 from pathlib import Path
 import re
 import threading
 from typing import Any, Optional, Sequence
+from urllib.parse import urlparse
 
 import psycopg2
 from psycopg2 import pool as pg_pool
@@ -32,6 +34,47 @@ PG_DATABASE = os.getenv("PGDATABASE", "wealth_recon_db")
 PG_USER = os.getenv("PGUSER", os.getenv("USER", "postgres"))
 PG_PASSWORD = os.getenv("PGPASSWORD", "")
 DATABASE_URL = os.getenv("DATABASE_URL")
+ENABLE_DEMO_DB = os.getenv("ENABLE_DEMO_DB", "").strip() == "1"
+DEMO_DATABASE_URL = os.getenv("DEMO_DATABASE_URL", "").strip()
+DEMO_DATA_DIR = BASE_DIR / "data_demo"
+
+_DB_MODE: ContextVar[str] = ContextVar("wealth_recon_db_mode", default="primary")
+
+
+def get_demo_db_name() -> str:
+    if not DEMO_DATABASE_URL:
+        return ""
+    return (urlparse(DEMO_DATABASE_URL).path or "").lstrip("/")
+
+
+def is_demo_db_available() -> bool:
+    """True only when explicitly enabled AND pointed at a separate non-primary database."""
+    if not ENABLE_DEMO_DB or not DEMO_DATABASE_URL:
+        return False
+    demo_name = get_demo_db_name()
+    primary_name = (urlparse(DATABASE_URL).path or "").lstrip("/") if DATABASE_URL else PG_DATABASE
+    return bool(demo_name and demo_name != "wealth_recon_db" and demo_name != primary_name)
+
+
+def get_current_db_mode() -> str:
+    mode = _DB_MODE.get()
+    if mode == "demo" and is_demo_db_available():
+        return "demo"
+    return "primary"
+
+
+def set_db_mode(mode: str) -> Token:
+    target = "demo" if (mode == "demo" and is_demo_db_available()) else "primary"
+    return _DB_MODE.set(target)
+
+
+def reset_db_mode(token: Token) -> None:
+    _DB_MODE.reset(token)
+
+
+def get_active_data_dir(default_dir: Path) -> Path:
+    """Isolate file storage under data_demo/ when serving requests in demo DB mode."""
+    return DEMO_DATA_DIR if get_current_db_mode() == "demo" else default_dir
 
 
 def _normalize_row(row: Optional[dict]) -> Optional[dict]:
@@ -188,29 +231,46 @@ class PgConnection:
 
 
 _POOL: Optional[pg_pool.ThreadedConnectionPool] = None
+_POOLS: dict[str, pg_pool.ThreadedConnectionPool] = {}
 _POOL_LOCK = threading.Lock()
 _POOL_MAX = 32
 _POOL_SEM = threading.BoundedSemaphore(_POOL_MAX)
 
 
+def _create_pool_for_mode(mode: str) -> pg_pool.ThreadedConnectionPool:
+    if mode == "demo":
+        if not is_demo_db_available():
+            raise RuntimeError("Demo database requested but ENABLE_DEMO_DB/DEMO_DATABASE_URL is not safely configured.")
+        return pg_pool.ThreadedConnectionPool(1, _POOL_MAX, dsn=DEMO_DATABASE_URL)
+    if DATABASE_URL:
+        return pg_pool.ThreadedConnectionPool(1, _POOL_MAX, dsn=DATABASE_URL)
+    kwargs: dict[str, Any] = {
+        "host": PG_HOST,
+        "port": PG_PORT,
+        "dbname": PG_DATABASE,
+        "user": PG_USER,
+    }
+    if PG_PASSWORD:
+        kwargs["password"] = PG_PASSWORD
+    return pg_pool.ThreadedConnectionPool(1, _POOL_MAX, **kwargs)
+
+
 def _get_pool() -> pg_pool.ThreadedConnectionPool:
     global _POOL
-    if _POOL is None or _POOL.closed:
+    mode = get_current_db_mode()
+    if mode == "primary" and _POOL is None and "primary" in _POOLS:
+        # Respect tests that reset db_mod._POOL = None after changing DATABASE_URL
+        _POOLS.pop("primary", None)
+    pool = _POOLS.get(mode)
+    if pool is None or pool.closed:
         with _POOL_LOCK:
-            if _POOL is None or _POOL.closed:
-                if DATABASE_URL:
-                    _POOL = pg_pool.ThreadedConnectionPool(1, _POOL_MAX, dsn=DATABASE_URL)
-                else:
-                    kwargs: dict[str, Any] = {
-                        "host": PG_HOST,
-                        "port": PG_PORT,
-                        "dbname": PG_DATABASE,
-                        "user": PG_USER,
-                    }
-                    if PG_PASSWORD:
-                        kwargs["password"] = PG_PASSWORD
-                    _POOL = pg_pool.ThreadedConnectionPool(1, _POOL_MAX, **kwargs)
-    return _POOL
+            pool = _POOLS.get(mode)
+            if pool is None or pool.closed:
+                pool = _create_pool_for_mode(mode)
+                _POOLS[mode] = pool
+                if mode == "primary":
+                    _POOL = pool
+    return pool
 
 
 def get_connection(_db_path: Any = None) -> PgConnection:
@@ -222,6 +282,9 @@ def get_connection(_db_path: Any = None) -> PgConnection:
             _POOL_SEM.release()
             raise
     # Fallback unpooled connection if pool is saturated
+    mode = get_current_db_mode()
+    if mode == "demo":
+        return PgConnection(psycopg2.connect(DEMO_DATABASE_URL))
     if DATABASE_URL:
         return PgConnection(psycopg2.connect(DATABASE_URL))
     kwargs: dict[str, Any] = {

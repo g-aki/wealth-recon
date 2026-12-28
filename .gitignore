@@ -5,6 +5,7 @@ backend/.env
 
 # Personal Portfolio Statements & User Data (NEVER commit)
 data/
+data_demo/
 private_docs/
 *.pdf
 *.xlsx

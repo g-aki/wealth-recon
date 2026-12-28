@@ -139,3 +139,64 @@ html[data-theme="light"] .hover\:bg-slate-700:hover {
 html[data-theme="light"] .hover\:text-white:hover {
   color: #0f172a !important;
 }
+
+/* Demo DB Banner & Toggle (crisp contrast in both dark and light themes) */
+.demo-banner {
+  background-color: #451a03;
+  border-bottom: 1px solid #b45309;
+  color: #fef3c7;
+}
+.demo-banner-btn-secondary {
+  background-color: #78350f;
+  border: 1px solid #d97706;
+  color: #fef3c7;
+}
+.demo-banner-btn-secondary:hover {
+  background-color: #92400e;
+}
+.demo-banner-btn-primary {
+  background-color: #d97706;
+  border: 1px solid #f59e0b;
+  color: #ffffff;
+}
+.demo-banner-btn-primary:hover {
+  background-color: #b45309;
+}
+.demo-toggle-active {
+  background-color: #78350f;
+  border-color: #d97706;
+  color: #fef3c7;
+}
+.demo-toggle-active:hover {
+  background-color: #92400e;
+}
+
+html[data-theme="light"] .demo-banner {
+  background-color: #fef3c7;
+  border-bottom: 1px solid #f59e0b;
+  color: #78350f;
+}
+html[data-theme="light"] .demo-banner-btn-secondary {
+  background-color: #fde68a;
+  border: 1px solid #d97706;
+  color: #78350f;
+}
+html[data-theme="light"] .demo-banner-btn-secondary:hover {
+  background-color: #fcd34d;
+}
+html[data-theme="light"] .demo-banner-btn-primary {
+  background-color: #b45309;
+  border: 1px solid #92400e;
+  color: #ffffff;
+}
+html[data-theme="light"] .demo-banner-btn-primary:hover {
+  background-color: #92400e;
+}
+html[data-theme="light"] .demo-toggle-active {
+  background-color: #fef3c7;
+  border-color: #d97706;
+  color: #78350f;
+}
+html[data-theme="light"] .demo-toggle-active:hover {
+  background-color: #fde68a;
+}

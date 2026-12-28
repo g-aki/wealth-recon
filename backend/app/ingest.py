@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.db import DB_PATH, get_connection, init_db
+from app.db import DB_PATH, get_active_data_dir, get_connection, init_db
 from app.privacy import mask_epf_entries_for_output, mask_identifier
 import app.parsers  # noqa: F401 - registers all platform parsers
 from app.parsers.base import ParsedStatement, resolve_parser
@@ -18,7 +18,7 @@ def get_user_dirs(conn, user_id: int) -> List[Path]:
     row = conn.execute("SELECT slug FROM users WHERE id = ?", (user_id,)).fetchone()
     dirs: List[Path] = []
     if row:
-        user_root = DATA_DIR / "users" / row["slug"]
+        user_root = get_active_data_dir(DATA_DIR) / "users" / row["slug"]
         user_root.mkdir(parents=True, exist_ok=True)
         dirs.append(user_root)
         dirs.extend(d for d in sorted(user_root.iterdir()) if d.is_dir() and not d.name.startswith("_"))

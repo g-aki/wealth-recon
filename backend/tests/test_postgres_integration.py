@@ -59,11 +59,18 @@ def pg_data_dir(tmp_path_factory):
     db_mod.DATABASE_URL = TEST_DATABASE_URL
     db_mod._POOL = None
     fx_mod._FX_SEEDED = False
+    fx_mod._FX_SEEDED_MODES.discard("primary")
     ingest_mod.DATA_DIR = data_dir
     ui_router.DATA_DIR = data_dir
     salary_router.DATA_DIR = data_dir
 
     db_mod.init_db()
+    _conn = db_mod.get_connection()
+    try:
+        _conn.execute("TRUNCATE TABLE fx_rates")
+        _conn.commit()
+    finally:
+        _conn.close()
     fx_mod.ensure_fx_rates_seeded(force=True)
 
     yield data_dir

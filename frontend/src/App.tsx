@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState } from "react";
-import { Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
-import { apiPost } from "./api/client";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Database, Layers, Moon, RefreshCw, Sun, Upload, Users } from "lucide-react";
+import { apiGet, apiPost } from "./api/client";
+import { isDemoModeSelected, setDemoModeSelected } from "./utils/demoMode";
 import CreateFirstUserOnboarding from "./components/CreateFirstUserOnboarding";
 import PageNav from "./components/PageNav";
 import UserPortfolioModal from "./components/UserPortfolioModal";
@@ -65,6 +66,51 @@ export default function App() {
   const [syncAssetType, setSyncAssetType] = useState("All");
   const [syncForce, setSyncForce] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [demoStatus, setDemoStatus] = useState<{ enabled: boolean; active_mode: string }>({
+    enabled: false,
+    active_mode: "primary",
+  });
+  const [demoBusy, setDemoBusy] = useState(false);
+
+  useEffect(() => {
+    apiGet<{ enabled: boolean; active_mode: string }>("/api/demo/status")
+      .then((status) => {
+        setDemoStatus(status);
+        if (!status.enabled && isDemoModeSelected()) {
+          setDemoModeSelected(false);
+        }
+      })
+      .catch(() => {
+        setDemoStatus({ enabled: false, active_mode: "primary" });
+      });
+  }, []);
+
+  const handleToggleDemoDb = async () => {
+    const nextDemo = demoStatus.active_mode !== "demo";
+    setDemoBusy(true);
+    try {
+      if (nextDemo) {
+        // Seed/ensure demo DB has synthetic data before switching view
+        await apiPost("/api/demo/reset");
+      }
+      setDemoModeSelected(nextDemo);
+      window.location.reload();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? `Demo DB switch failed: ${err.message}` : "Demo DB switch failed.");
+      setDemoBusy(false);
+    }
+  };
+
+  const handleResetDemoDb = async () => {
+    setDemoBusy(true);
+    try {
+      await apiPost("/api/demo/reset");
+      window.location.reload();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? `Demo reset failed: ${err.message}` : "Demo reset failed.");
+      setDemoBusy(false);
+    }
+  };
 
   const handleSync = async () => {
     if (syncForce) {
@@ -121,30 +167,55 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
+      {demoStatus.active_mode === "demo" && (
+        <div className="demo-banner px-6 py-2 text-xs">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              DEMO DATABASE ACTIVE — Showing synthetic test data (your real database is untouched)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetDemoDb}
+                disabled={demoBusy}
+                className="demo-banner-btn-secondary rounded px-2.5 py-1 font-medium transition disabled:opacity-50"
+              >
+                Reset Demo Data
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleDemoDb}
+                disabled={demoBusy}
+                className="demo-banner-btn-primary rounded px-2.5 py-1 font-medium transition disabled:opacity-50"
+              >
+                Exit Demo DB
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-3.5 lg:flex-nowrap">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
               <Layers className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-semibold tracking-tight text-white">Wealth Recon</h1>
-              </div>
-              <p className="text-xs text-slate-400">
-                Groww + Paytm Money + Zerodha + CAMS Multi-Source Portfolio &amp; Audit Platform
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold tracking-tight text-white leading-tight">Wealth Recon</h1>
+              <p className="truncate text-xs text-slate-400">
+                Multi-Source Portfolio &amp; Audit Platform
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
-              <Users className="h-4 w-4 text-sky-400" />
+              <Users className="h-4 w-4 shrink-0 text-sky-400" />
               <select
                 value={users.length === 0 ? "" : activeUserId}
                 onChange={(e) => setActiveUserId(Number(e.target.value))}
                 disabled={users.length === 0}
-                className="bg-transparent text-sm font-medium text-white focus:outline-none disabled:text-slate-400"
+                className="max-w-[140px] bg-transparent text-sm font-medium text-white focus:outline-none disabled:text-slate-400"
                 title="Active Portfolio User"
               >
                 {users.length === 0 ? (
@@ -159,18 +230,35 @@ export default function App() {
               </select>
             </div>
 
+            {demoStatus.enabled && (
+              <button
+                type="button"
+                onClick={handleToggleDemoDb}
+                disabled={demoBusy}
+                title="Switch between your real database and the isolated synthetic demo database"
+                className={`inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition disabled:opacity-50 ${
+                  demoStatus.active_mode === "demo"
+                    ? "demo-toggle-active"
+                    : "border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700"
+                }`}
+              >
+                <Database className="h-4 w-4 shrink-0" />
+                <span>{demoStatus.active_mode === "demo" ? "Demo DB On" : "Demo DB"}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
               title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
+              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
             >
               {theme === "dark" ? (
                 <Sun className="h-4 w-4 text-amber-300" />
               ) : (
                 <Moon className="h-4 w-4 text-sky-400" />
               )}
-              <span className="hidden sm:inline">{theme === "dark" ? "Light" : "Dark"}</span>
+              <span className="hidden xl:inline">{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
 
             <button
@@ -178,9 +266,9 @@ export default function App() {
                 setUserModalTab(users.length === 0 ? "users" : "upload");
                 setUserModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
+              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
             >
-              <Upload className="h-4 w-4 text-sky-400" />
+              <Upload className="h-4 w-4 shrink-0 text-sky-400" />
               Upload / Users
             </button>
 
@@ -188,10 +276,10 @@ export default function App() {
             <button
               onClick={() => setSyncMenuOpen((o) => !o)}
               disabled={syncing || users.length === 0}
-              className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
+              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-              {syncing ? "Re-syncing..." : "Re-sync Statements"}
+              <RefreshCw className={`h-4 w-4 shrink-0 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Re-syncing..." : "Re-sync"}
             </button>
 
             {syncMenuOpen && (

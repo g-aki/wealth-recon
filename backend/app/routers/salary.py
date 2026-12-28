@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app.db import get_connection
+from app.db import get_active_data_dir, get_connection
 from app.ingest import DATA_DIR
 from app.routers.users_ingest import get_user_slug
 from app.salary.analytics import get_salary_analytics
@@ -40,7 +40,7 @@ class SalaryCommitRequest(BaseModel):
 async def preview_salary_upload(user_id: int, files: List[UploadFile] = File(...)):
     slug = get_user_slug(user_id)
     batch_id = uuid.uuid4().hex
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / batch_id
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     conn = get_connection()
@@ -76,10 +76,10 @@ def commit_salary_upload(user_id: int, req: SalaryCommitRequest):
     if not re.fullmatch(r"[a-fA-F0-9]{16,64}", req.batch_id):
         raise HTTPException(status_code=400, detail="Invalid batch_id")
     slug = get_user_slug(user_id)
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / req.batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / req.batch_id
     if not staging_dir.exists():
         raise HTTPException(status_code=404, detail="Staging batch not found or expired")
-    dest_dir = DATA_DIR / "users" / slug / "Salary"
+    dest_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "Salary"
 
     conn = get_connection()
     try:
@@ -102,7 +102,7 @@ def discard_salary_preview(user_id: int, batch_id: str):
     if not re.fullmatch(r"[a-fA-F0-9]{16,64}", batch_id):
         raise HTTPException(status_code=400, detail="Invalid batch_id")
     slug = get_user_slug(user_id)
-    staging_dir = DATA_DIR / "users" / slug / "_staging" / batch_id
+    staging_dir = get_active_data_dir(DATA_DIR) / "users" / slug / "_staging" / batch_id
     shutil.rmtree(staging_dir, ignore_errors=True)
     return {"discarded": True}
 
@@ -338,7 +338,7 @@ def remove_salary_record(user_id: int, record_id: int):
         conn.commit()
     finally:
         conn.close()
-    removed_files = sum(1 for p in orphaned_paths if remove_managed_file(p, DATA_DIR))
+    removed_files = sum(1 for p in orphaned_paths if remove_managed_file(p, get_active_data_dir(DATA_DIR)))
     return {"deleted": True, "deleted_files": removed_files}
 
 
