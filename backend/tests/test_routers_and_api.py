@@ -67,6 +67,43 @@ def test_sync_defaults_to_non_destructive():
     assert calls[1]["platform"] == "Bank"
 
 
+def test_sync_reports_error_files_and_aborted_replace():
+    client = TestClient(app)
+    fake_results = [
+        {"filename": "bad.pdf", "status": "error", "error": "unreadable pdf"},
+    ]
+    with patch("app.routers.users_ingest.ingest_directory", return_value=fake_results):
+        res_non_force = client.post("/api/ingest/sync?user_id=1&force=false")
+        res_force = client.post("/api/ingest/sync?user_id=1&force=true")
+
+    assert res_non_force.status_code == 200
+    assert res_non_force.json()["error_files"] == 1
+    assert res_non_force.json()["imported_files"] == 0
+    assert res_non_force.json()["aborted_replace"] is False
+
+    assert res_force.status_code == 200
+    assert res_force.json()["error_files"] == 1
+    assert res_force.json()["aborted_replace"] is True
+
+
+def test_app_startup_survives_ingest_error(caplog):
+    import asyncio
+    from app import main as main_mod
+
+    async def _run():
+        with (
+            patch.object(main_mod, "init_db", return_value=None),
+            patch.object(main_mod, "ensure_fx_rates_seeded", return_value=None),
+            patch.object(main_mod, "ingest_directory", side_effect=RuntimeError("bad startup file")),
+        ):
+            async with main_mod.lifespan(app):
+                pass
+
+    with caplog.at_level("ERROR"):
+        asyncio.run(_run())
+    assert any("Startup directory ingest failed" in rec.message for rec in caplog.records)
+
+
 def test_epf_eligibility_masks_member_ids_in_api_response():
     synthetic_summary = {
         "has_epf": True,

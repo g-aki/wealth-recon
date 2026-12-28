@@ -310,12 +310,44 @@ def test_force_sync_does_not_delete_when_parse_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ingest, "_parse_any_file", _fake_parse)
 
-    with pytest.raises(ValueError, match="corrupt statement"):
-        ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
-
+    res = ingest_directory(force_reparse=True, explicit_files=[f1, f2], user_id=1)
+    assert res == [{"filename": "bad.csv", "status": "error", "error": "corrupt statement"}]
     assert "DELETE" not in conn.events
     assert conn.commits == 0
     assert conn.closed is True
+
+
+def test_non_force_sync_skips_bad_file_and_imports_valid_files(tmp_path, monkeypatch):
+    f1 = tmp_path / "good.csv"
+    f2 = tmp_path / "bad.pdf"
+    f1.write_text("good")
+    f2.write_text("bad")
+
+    conn = _FakeTxConn()
+    monkeypatch.setattr(ingest, "init_db", lambda _db_path=None: None)
+    monkeypatch.setattr(ingest, "get_connection", lambda _db_path=None: conn)
+
+    def _fake_parse(path: Path):
+        if path.name == "bad.pdf":
+            raise ValueError("encrypted or corrupt pdf")
+        return ParsedStatement(statement_type="groww_fund_ledger")
+
+    def _fake_persist(c, _uid, fp, _fh, _parsed, _ls, _ok, commit=True):
+        assert commit is False
+        c.events.append(f"PERSIST:{fp.name}")
+        return {"filename": fp.name, "status": "imported"}
+
+    monkeypatch.setattr(ingest, "_parse_any_file", _fake_parse)
+    monkeypatch.setattr(ingest, "persist_parsed_statement", _fake_persist)
+    monkeypatch.setattr(ingest, "reconcile_paytm_demat_cost_basis", lambda *_a, **_kw: None)
+
+    res = ingest_directory(force_reparse=False, explicit_files=[f1, f2], user_id=1)
+    by_name = {r["filename"]: r for r in res}
+    assert by_name["good.csv"]["status"] == "imported"
+    assert by_name["bad.pdf"]["status"] == "error"
+    assert "encrypted" in by_name["bad.pdf"]["error"]
+    assert conn.events == ["PERSIST:good.csv", "COMMIT"]
+    assert conn.commits == 1
 
 
 def test_force_sync_replaces_and_commits_in_single_transaction(tmp_path, monkeypatch):

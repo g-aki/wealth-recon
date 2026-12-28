@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,12 +9,24 @@ from app.fx_rates import ensure_fx_rates_seeded
 from app.ingest import ingest_directory
 from app.routers import ALL_ROUTERS
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     ensure_fx_rates_seeded()
-    ingest_directory()
+    try:
+        startup_results = ingest_directory()
+        for item in startup_results:
+            if item.get("status") == "error":
+                logger.warning(
+                    "Startup ingest skipped %s: %s",
+                    item.get("filename"),
+                    item.get("error"),
+                )
+    except Exception:
+        logger.exception("Startup directory ingest failed; continuing server startup.")
     yield
 
 

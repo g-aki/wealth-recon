@@ -85,10 +85,31 @@ export default function App() {
         asset_type: syncAssetType,
         force: useForce ? "true" : "false",
       });
-      const data = await apiPost<{ imported_files: number }>(`/api/ingest/sync?${params.toString()}`);
-      setSyncMessage(
-        `${useForce ? "Force re-synced" : "Synced"} ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
-      );
+      const data = await apiPost<{
+        imported_files: number;
+        error_files?: number;
+        aborted_replace?: boolean;
+        results?: Array<{ filename: string; status: string; error?: string }>;
+      }>(`/api/ingest/sync?${params.toString()}`);
+      const errCount = data.error_files ?? 0;
+      const errSummary = (data.results ?? [])
+        .filter((r) => r.status === "error")
+        .slice(0, 3)
+        .map((r) => `${r.filename}: ${r.error ?? "parse error"}`)
+        .join("; ");
+      if (errCount > 0 && data.aborted_replace) {
+        setSyncMessage(
+          `Force re-sync aborted (${errCount} error(s): ${errSummary}). Existing data was kept unchanged.`
+        );
+      } else if (errCount > 0) {
+        setSyncMessage(
+          `${useForce ? "Force re-synced" : "Synced"} ${data.imported_files} file(s), ${errCount} failed (${errSummary}).`
+        );
+      } else {
+        setSyncMessage(
+          `${useForce ? "Force re-synced" : "Synced"} ${data.imported_files} file(s) (Platform: ${syncPlatform}, Asset: ${syncAssetType}).`
+        );
+      }
       await fetchUsers();
       await fetchAll(activeUserId);
     } catch (err) {

@@ -422,12 +422,15 @@ def sync_all_files(
     force: bool = Query(default=False),
 ):
     results = ingest_directory(force_reparse=force, platform=platform, asset_type=asset_type, user_id=user_id)
-    imported_count = sum(1 for r in results if r["status"] == "imported")
+    imported_count = sum(1 for r in results if r.get("status") == "imported")
+    error_count = sum(1 for r in results if r.get("status") == "error")
     return {
         "user_id": user_id,
         "platform": platform,
         "asset_type": asset_type,
         "force": force,
         "imported_files": imported_count,
+        "error_files": error_count,
+        "aborted_replace": bool(force and error_count > 0),
         "results": results,
     }

@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from collections import deque
 from decimal import Decimal
 from pathlib import Path
@@ -9,6 +10,7 @@ from app.privacy import mask_epf_entries_for_output, mask_identifier
 import app.parsers  # noqa: F401 - registers all platform parsers
 from app.parsers.base import ParsedStatement, resolve_parser
 
+logger = logging.getLogger(__name__)
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
 
@@ -731,6 +733,7 @@ def ingest_directory(
         # Phase 1: Parse all in-scope files BEFORE deleting or modifying any DB rows
         staged_to_persist: List[Tuple[Path, str, ParsedStatement]] = []
         seen_hashes_in_batch: set[str] = set()
+        parse_error_count = 0
         for file_path in files:
             file_hash = _sha256(file_path)
             if file_hash in existing_files:
@@ -763,7 +766,20 @@ def ingest_directory(
                 )
                 continue
 
-            parsed = _parse_any_file(file_path)
+            try:
+                parsed = _parse_any_file(file_path)
+            except Exception as exc:
+                parse_error_count += 1
+                logger.warning("Failed to parse %s during ingest (user_id=%s): %s", file_path.name, user_id, exc)
+                results.append(
+                    {
+                        "filename": file_path.name,
+                        "status": "error",
+                        "error": str(exc) or exc.__class__.__name__,
+                    }
+                )
+                continue
+
             if not _matches_scope(parsed.statement_type, platform, asset_type):
                 results.append(
                     {
@@ -797,6 +813,17 @@ def ingest_directory(
 
             seen_hashes_in_batch.add(file_hash)
             staged_to_persist.append((file_path, file_hash, parsed))
+
+        # Safety: if force_reparse hit ANY parse error, abort before deleting existing rows
+        if force_reparse and parse_error_count > 0:
+            logger.warning(
+                "Aborting force re-parse (user_id=%s, platform=%s, asset_type=%s) due to %d parse error(s); existing data preserved.",
+                user_id,
+                platform,
+                asset_type,
+                parse_error_count,
+            )
+            return results
 
         # Phase 2: Replace and persist all parsed files inside a single DB transaction
         try:
