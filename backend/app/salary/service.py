@@ -4,9 +4,12 @@ from dataclasses import asdict
 from decimal import Decimal
 import hashlib
 import json
+import logging
 from pathlib import Path
 import shutil
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from app.parsers.salary import (
     DEFAULT_SALARY_REGISTRY,
@@ -366,7 +369,30 @@ def get_salary_record_detail(conn, user_id: int, record_id: int) -> Optional[Dic
     return rec
 
 
-def delete_salary_record(conn, user_id: int, record_id: int) -> bool:
+def remove_managed_file(file_path_str: str, data_dir: Path) -> bool:
+    """Safely delete a stored file only if it resolves inside <data_dir>/users/."""
+    if not file_path_str:
+        return False
+    try:
+        users_root = (data_dir / "users").resolve()
+        target = Path(file_path_str).resolve()
+        if users_root not in target.parents:
+            logger.warning("Refusing to delete file outside managed users directory: %s", target)
+            return False
+        if target.is_file():
+            target.unlink()
+            return True
+    except OSError as exc:
+        logger.warning("Failed to delete orphaned salary file %s: %s", file_path_str, exc)
+    return False
+
+
+def delete_salary_record(
+    conn,
+    user_id: int,
+    record_id: int,
+    orphaned_paths: Optional[List[str]] = None,
+) -> bool:
     row = conn.execute(
         "SELECT id, source_file_id FROM salary_records WHERE user_id = ? AND id = ?",
         (user_id, record_id),
@@ -374,13 +400,25 @@ def delete_salary_record(conn, user_id: int, record_id: int) -> bool:
     if not row:
         return False
     conn.execute("DELETE FROM salary_records WHERE id = ? AND user_id = ?", (record_id, user_id))
-    if row["source_file_id"]:
+    sf_id = row["source_file_id"]
+    if sf_id:
         rem = conn.execute(
             "SELECT COUNT(*) AS cnt FROM salary_records WHERE source_file_id = ?",
-            (row["source_file_id"],),
+            (sf_id,),
         ).fetchone()
         if rem and rem["cnt"] == 0:
-            conn.execute("DELETE FROM source_files WHERE id = ? AND user_id = ?", (row["source_file_id"], user_id))
+            sf_row = conn.execute(
+                "SELECT file_path FROM source_files WHERE id = ? AND user_id = ?",
+                (sf_id, user_id),
+            ).fetchone()
+            conn.execute("DELETE FROM source_files WHERE id = ? AND user_id = ?", (sf_id, user_id))
+            if sf_row and sf_row["file_path"] and orphaned_paths is not None:
+                other_ref = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM source_files WHERE file_path = ?",
+                    (sf_row["file_path"],),
+                ).fetchone()
+                if not other_ref or other_ref["cnt"] == 0:
+                    orphaned_paths.append(sf_row["file_path"])
     return True
 
 

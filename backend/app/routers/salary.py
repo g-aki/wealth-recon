@@ -23,6 +23,7 @@ from app.salary.service import (
     get_salary_record_detail,
     list_salary_records,
     preview_staged_salary_file,
+    remove_managed_file,
     reprocess_salary_record,
     save_component_mapping,
 )
@@ -324,14 +325,21 @@ def get_salary_record(user_id: int, record_id: int):
 @router.delete("/api/users/{user_id}/salary/records/{record_id}")
 def remove_salary_record(user_id: int, record_id: int):
     conn = get_connection()
+    orphaned_paths: List[str] = []
     try:
-        deleted = delete_salary_record(conn, user_id=user_id, record_id=record_id)
+        deleted = delete_salary_record(
+            conn,
+            user_id=user_id,
+            record_id=record_id,
+            orphaned_paths=orphaned_paths,
+        )
         if not deleted:
             raise HTTPException(status_code=404, detail="Salary record not found")
         conn.commit()
-        return {"deleted": True}
     finally:
         conn.close()
+    removed_files = sum(1 for p in orphaned_paths if remove_managed_file(p, DATA_DIR))
+    return {"deleted": True, "deleted_files": removed_files}
 
 
 @router.post("/api/users/{user_id}/salary/records/{record_id}/reprocess")

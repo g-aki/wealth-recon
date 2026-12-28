@@ -1,9 +1,10 @@
+import hashlib
 import json
 import re
 import shutil
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
@@ -33,6 +34,16 @@ def health():
 class CreateUserRequest(BaseModel):
     name: str
     email: Optional[str] = None
+
+
+def _hashed_dest_path(dest_dir: Path, filename: str, file_hash: str) -> Path:
+    """Build a collision-free hash-based path while preserving stem prefix and suffix for parsers."""
+    safe_name = Path(filename).name
+    p = Path(safe_name)
+    short_hash = file_hash[:12]
+    if p.stem.endswith(f"__{short_hash}"):
+        return dest_dir / safe_name
+    return dest_dir / f"{p.stem}__{short_hash}{p.suffix}"
 
 
 def _slugify(name: str) -> str:
@@ -177,7 +188,16 @@ async def upload_user_statements(
     dest_dir = DATA_DIR / "users" / slug / safe_platform
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    saved_paths: List[Path] = []
+    overrides_dict: Dict[str, str] = {}
+    if symbol_overrides:
+        try:
+            parsed_ov = json.loads(symbol_overrides)
+            if isinstance(parsed_ov, dict):
+                overrides_dict = {str(k): str(v) for k, v in parsed_ov.items()}
+        except Exception:
+            pass
+
+    saved_paths: List[Tuple[Path, bool]] = []
     skipped_results = []
     for up in files:
         fname = Path(up.filename or "upload").name
@@ -188,30 +208,27 @@ async def upload_user_statements(
                 "error": "Unsupported file type (expected .xlsx, .xls, .pdf, .csv, .tsv, or .txt)",
             })
             continue
-        target = dest_dir / fname
         content = await up.read()
-        target.write_bytes(content)
-        saved_paths.append(target)
-
-    overrides_dict: Dict[str, str] = {}
-    if symbol_overrides:
-        try:
-            parsed_ov = json.loads(symbol_overrides)
-            if isinstance(parsed_ov, dict):
-                overrides_dict = {str(k): str(v) for k, v in parsed_ov.items()}
-        except Exception:
-            pass
+        file_hash = hashlib.sha256(content).hexdigest()
+        target = _hashed_dest_path(dest_dir, fname, file_hash)
+        existed_before = target.exists()
+        if not existed_before:
+            target.write_bytes(content)
+        if fname in overrides_dict:
+            overrides_dict[target.name] = overrides_dict[fname]
+        saved_paths.append((target, existed_before))
 
     ingest_results = []
-    for p in saved_paths:
+    for p, existed_before in saved_paths:
         try:
             mismatch = _validate_explicit_platform(p, platform)
             if mismatch is not None:
-                p.unlink(missing_ok=True)
+                if not existed_before:
+                    p.unlink(missing_ok=True)
                 ingest_results.append(mismatch)
                 continue
             res = ingest_directory(explicit_files=[p], user_id=user_id, symbol_overrides=overrides_dict)
-            if any(r.get("status") == "needs_input" for r in res):
+            if not existed_before and any(r.get("status") == "needs_input" for r in res):
                 p.unlink(missing_ok=True)
             ingest_results.extend(res)
         except Exception as exc:
@@ -376,9 +393,10 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
                 period_end=af.period_end,
             )
 
-            dest_path = dest_dir / fname
-            shutil.move(str(staged_path), str(dest_path))
-            file_hash = _sha256(dest_path)
+            file_hash = _sha256(staged_path)
+            dest_path = _hashed_dest_path(dest_dir, fname, file_hash)
+            if not dest_path.exists():
+                shutil.move(str(staged_path), str(dest_path))
 
             res = persist_parsed_statement(
                 conn,

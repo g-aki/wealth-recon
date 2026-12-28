@@ -294,3 +294,187 @@ def test_frontend_sync_platform_options_match_statement_meta():
     assert ui_platforms == backend_platforms
     assert _matches_scope("bank_statement", "Bank", "All") is True
     assert _matches_scope("bank_statement", "Bank Statement", "All") is False
+
+
+def test_delete_salary_record_removes_orphaned_managed_pdf_only_when_last(tmp_path):
+    from app.salary.service import delete_salary_record, remove_managed_file
+
+    data_dir = tmp_path / "data"
+    user_dir = data_dir / "users" / "sample_user" / "salary"
+    user_dir.mkdir(parents=True)
+    pdf_path = user_dir / "payslip_sample.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 sample")
+
+    outside_file = tmp_path / "outside.pdf"
+    outside_file.write_bytes(b"%PDF-1.4 keep")
+
+    class _Cur:
+        def __init__(self, row=None):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class _Conn:
+        def __init__(self, remaining_records, other_refs=0):
+            self.remaining_records = remaining_records
+            self.other_refs = other_refs
+            self.deleted_sf = False
+
+        def execute(self, sql, _params=None):
+            q = " ".join(sql.split()).upper()
+            if q.startswith("SELECT ID, SOURCE_FILE_ID FROM SALARY_RECORDS"):
+                return _Cur({"id": 1, "source_file_id": 99})
+            if q.startswith("DELETE FROM SALARY_RECORDS"):
+                return _Cur()
+            if "SELECT COUNT(*) AS CNT FROM SALARY_RECORDS" in q:
+                return _Cur({"cnt": self.remaining_records})
+            if "SELECT FILE_PATH FROM SOURCE_FILES" in q:
+                return _Cur({"file_path": str(pdf_path)})
+            if q.startswith("DELETE FROM SOURCE_FILES"):
+                self.deleted_sf = True
+                return _Cur()
+            if "SELECT COUNT(*) AS CNT FROM SOURCE_FILES WHERE FILE_PATH" in q:
+                return _Cur({"cnt": self.other_refs})
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    # Case 1: another salary record still references this PDF -> keep source_files & PDF
+    orphans_shared = []
+    conn_shared = _Conn(remaining_records=1)
+    assert delete_salary_record(conn_shared, 1, 1, orphaned_paths=orphans_shared) is True
+    assert conn_shared.deleted_sf is False
+    assert orphans_shared == []
+
+    # Case 2: last salary record, but another source_files row still points to same path
+    orphans_ref = []
+    conn_ref = _Conn(remaining_records=0, other_refs=1)
+    assert delete_salary_record(conn_ref, 1, 1, orphaned_paths=orphans_ref) is True
+    assert conn_ref.deleted_sf is True
+    assert orphans_ref == []
+
+    # Case 3: truly orphaned -> collected and deleted safely inside data/users/
+    orphans_last = []
+    conn_last = _Conn(remaining_records=0, other_refs=0)
+    assert delete_salary_record(conn_last, 1, 1, orphaned_paths=orphans_last) is True
+    assert orphans_last == [str(pdf_path)]
+    assert remove_managed_file(str(outside_file), data_dir) is False
+    assert outside_file.exists()
+    assert remove_managed_file(str(pdf_path), data_dir) is True
+    assert not pdf_path.exists()
+
+
+def test_remove_salary_record_api_deletes_file_after_commit(tmp_path):
+    from app.routers import salary as salary_router
+
+    data_dir = tmp_path / "data"
+    pdf_path = data_dir / "users" / "sample_user" / "salary" / "slip.pdf"
+    pdf_path.parent.mkdir(parents=True)
+    pdf_path.write_bytes(b"%PDF-1.4")
+
+    events = []
+
+    class _Conn:
+        def commit(self):
+            assert pdf_path.exists(), "File must not be deleted before DB commit"
+            events.append("COMMIT")
+
+        def close(self):
+            events.append("CLOSE")
+
+    def _fake_delete(_conn, user_id, record_id, orphaned_paths=None):
+        events.append("DELETE_DB")
+        orphaned_paths.append(str(pdf_path))
+        return True
+
+    with (
+        patch.object(salary_router, "DATA_DIR", data_dir),
+        patch.object(salary_router, "get_connection", return_value=_Conn()),
+        patch.object(salary_router, "delete_salary_record", side_effect=_fake_delete),
+    ):
+        res = TestClient(app).delete("/api/users/1/salary/records/7")
+
+    assert res.status_code == 200
+    assert res.json() == {"deleted": True, "deleted_files": 1}
+    assert events == ["DELETE_DB", "COMMIT", "CLOSE"]
+    assert not pdf_path.exists()
+
+
+def test_hashed_dest_path_avoids_overwrite_and_preserves_parser_prefix(tmp_path):
+    from app.routers.users_ingest import _hashed_dest_path
+
+    p1 = _hashed_dest_path(tmp_path, "ACME_rsu.csv", "abcdef1234567890")
+    p2 = _hashed_dest_path(tmp_path, "ACME_rsu.csv", "9999998888880000")
+    p_same = _hashed_dest_path(tmp_path, "ACME_rsu.csv", "abcdef1234567890")
+    p_trav = _hashed_dest_path(tmp_path, "../../evil.pdf", "1234567890abcdef")
+
+    assert p1.name == "ACME_rsu__abcdef123456.csv"
+    assert p2.name == "ACME_rsu__999999888888.csv"
+    assert p1 != p2
+    assert p1 == p_same
+    assert p1.name.startswith("ACME_")
+    assert p_trav.parent == tmp_path
+    assert p_trav.name == "evil__1234567890ab.pdf"
+    # Idempotent if already suffixed with the same short hash
+    assert _hashed_dest_path(tmp_path, p1.name, "abcdef1234567890") == p1
+
+
+def test_commit_staged_upload_keeps_both_versions_with_same_filename(tmp_path):
+    from app.routers import users_ingest as ui_mod
+
+    data_dir = tmp_path / "data"
+    batch_id = "abcdef0123456789"
+    staging_dir = data_dir / "users" / "sample_user" / "_staging" / batch_id
+    staging_dir.mkdir(parents=True)
+    staged_file = staging_dir / "statement.csv"
+    staged_file.write_bytes(b"new-version-content")
+
+    dest_dir = data_dir / "users" / "sample_user" / "Bank"
+    dest_dir.mkdir(parents=True)
+    existing_old = dest_dir / "statement__111111111111.csv"
+    existing_old.write_bytes(b"old-version-content")
+
+    saved_paths = []
+
+    class _Conn:
+        def close(self):
+            return None
+
+    def _fake_persist(_c, _u, fp, _fh, _p, _ls, _ok):
+        saved_paths.append(fp)
+        return {"filename": fp.name, "status": "imported"}
+
+    payload = {
+        "batch_id": batch_id,
+        "platform": "Bank",
+        "approved_files": [
+            {
+                "filename": "statement.csv",
+                "statement_type": "bank_statement",
+                "holdings": [],
+                "transactions": [],
+                "fund_ledger": [],
+                "us_lots": [],
+                "bank_transactions": [],
+                "epf_entries": [],
+            }
+        ],
+    }
+    with (
+        patch.object(ui_mod, "DATA_DIR", data_dir),
+        patch.object(ui_mod, "get_user_slug", return_value="sample_user"),
+        patch.object(ui_mod, "get_connection", return_value=_Conn()),
+        patch.object(ui_mod, "_load_existing_dedup_sets", return_value=(set(), set())),
+        patch.object(ui_mod, "persist_parsed_statement", side_effect=_fake_persist),
+        patch.object(ui_mod, "reconcile_paytm_demat_cost_basis", return_value=None),
+    ):
+        res = TestClient(app).post("/api/users/1/upload/commit", json=payload)
+
+    assert res.status_code == 200
+    assert res.json()["imported_files"] == 1
+    assert existing_old.exists()
+    assert existing_old.read_bytes() == b"old-version-content"
+    assert len(saved_paths) == 1
+    assert saved_paths[0] != existing_old
+    assert saved_paths[0].exists()
+    assert saved_paths[0].name.startswith("statement__")
+    assert saved_paths[0].name.endswith(".csv")
