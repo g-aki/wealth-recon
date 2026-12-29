@@ -96,38 +96,53 @@ _INDIAN_HOLDINGS_SNAPSHOT_TYPES = {
     "paytm_mf_holdings",
     "paytm_stocks_holdings",
     "zerodha_stocks_holdings",
+    "cams_pdf_cas",
+    "cams_xls_holdings",
 }
 
 
-def _supersede_indian_holdings_snapshots(
+def _extract_snapshot_date(items: List[Dict[str, Any]], period_end: Optional[str] = None) -> Optional[str]:
+    dates = [
+        str(h.get("as_of_date"))[:10]
+        for h in items
+        if h.get("as_of_date") and len(str(h.get("as_of_date")).strip()) >= 10
+    ]
+    if dates:
+        return max(dates)
+    if period_end and len(str(period_end).strip()) >= 10:
+        return str(period_end)[:10]
+    return None
+
+
+def _get_existing_indian_max_as_of(
     conn,
     user_id: int,
     statement_type: str,
-    holdings: List[Dict[str, Any]],
-) -> None:
-    """Replace prior Indian broker holdings snapshots for the same (user_id, statement_type)."""
-    if statement_type not in _INDIAN_HOLDINGS_SNAPSHOT_TYPES or not holdings:
-        return
-
+) -> Tuple[List[int], Optional[str]]:
     prior_sf_rows = conn.execute(
         "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
         (user_id, statement_type),
     ).fetchall()
     prior_sf_ids = [r["id"] for r in prior_sf_rows]
     if not prior_sf_ids:
-        return
-
+        return [], None
     sf_placeholders = ",".join("?" for _ in prior_sf_ids)
-    conn.execute(
+    row = conn.execute(
         f"""
-        DELETE FROM consolidated_holdings
+        SELECT MAX(as_of_date) AS max_dt
+        FROM consolidated_holdings
         WHERE user_id = ?
           AND source_file_id IN ({sf_placeholders})
+          AND as_of_date IS NOT NULL
         """,
         [user_id, *prior_sf_ids],
-    )
+    ).fetchone()
+    max_dt = str(row["max_dt"])[:10] if row and row.get("max_dt") else None
+    return prior_sf_ids, max_dt
 
-    for sf_id in prior_sf_ids:
+
+def _cleanup_orphaned_source_files(conn, sf_ids: List[int]) -> None:
+    for sf_id in sf_ids:
         rem_h = conn.execute(
             "SELECT COUNT(*) AS cnt FROM consolidated_holdings WHERE source_file_id = ?",
             (sf_id,),
@@ -140,15 +155,92 @@ def _supersede_indian_holdings_snapshots(
             conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
 
 
+def _supersede_indian_holdings_snapshots(
+    conn,
+    user_id: int,
+    statement_type: str,
+    holdings: List[Dict[str, Any]],
+    period_end: Optional[str] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Replace prior Indian holdings snapshots safely; never overwrite newer snapshots with older ones.
+
+    Returns (should_insert_holdings, skip_reason).
+    - For cdsl_cas: keeps multi-month depository history, replacing only rows with the same as_of_date.
+    - For broker & CAMS holdings: replaces prior holdings unless incoming as_of_date < existing max as_of_date.
+    """
+    if not holdings:
+        return True, None
+
+    if statement_type == "cdsl_cas":
+        as_of_dates = sorted({str(h.get("as_of_date"))[:10] for h in holdings if h.get("as_of_date")})
+        if not as_of_dates:
+            return True, None
+        prior_sf_rows = conn.execute(
+            "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
+            (user_id, statement_type),
+        ).fetchall()
+        prior_sf_ids = [r["id"] for r in prior_sf_rows]
+        if not prior_sf_ids:
+            return True, None
+        sf_placeholders = ",".join("?" for _ in prior_sf_ids)
+        dt_placeholders = ",".join("?" for _ in as_of_dates)
+        conn.execute(
+            f"""
+            DELETE FROM consolidated_holdings
+            WHERE user_id = ?
+              AND source_file_id IN ({sf_placeholders})
+              AND as_of_date IN ({dt_placeholders})
+            """,
+            [user_id, *prior_sf_ids, *as_of_dates],
+        )
+        _cleanup_orphaned_source_files(conn, prior_sf_ids)
+        return True, None
+
+    if statement_type not in _INDIAN_HOLDINGS_SNAPSHOT_TYPES:
+        return True, None
+
+    prior_sf_ids, existing_max_dt = _get_existing_indian_max_as_of(conn, user_id, statement_type)
+    if not prior_sf_ids:
+        return True, None
+
+    incoming_dt = _extract_snapshot_date(holdings, period_end)
+    if incoming_dt and existing_max_dt and incoming_dt < existing_max_dt:
+        return (
+            False,
+            f"Incoming holdings snapshot ({incoming_dt}) is older than existing snapshot ({existing_max_dt}); kept newer holdings.",
+        )
+
+    sf_placeholders = ",".join("?" for _ in prior_sf_ids)
+    conn.execute(
+        f"""
+        DELETE FROM consolidated_holdings
+        WHERE user_id = ?
+          AND source_file_id IN ({sf_placeholders})
+        """,
+        [user_id, *prior_sf_ids],
+    )
+    _cleanup_orphaned_source_files(conn, prior_sf_ids)
+    return True, None
+
+
 def _supersede_us_lot_snapshots(
     conn,
     user_id: int,
     statement_type: str,
     us_lots: List[Dict[str, Any]],
-) -> None:
-    """Replace prior US lot snapshot rows for the exact (source_system, broker, symbol, share_source) keys in the new upload."""
+    period_end: Optional[str] = None,
+    replace_account: bool = False,
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """Replace prior US lot snapshot rows; never overwrite newer snapshots with older ones.
+
+    - Zero-quantity rows supersede matching prior lots and are dropped so fully sold positions disappear.
+    - When replace_account=True, replaces all prior lots for (user_id, statement_type, broker_platform)
+      so symbols omitted from a full broker export are removed.
+    """
     if statement_type not in _US_LOT_SNAPSHOT_TYPES or not us_lots:
-        return
+        return us_lots, None
+
+    active_lots = [lot for lot in us_lots if Decimal(str(lot.get("quantity") or 0)) > 0]
 
     prior_sf_rows = conn.execute(
         "SELECT id FROM source_files WHERE user_id = ? AND statement_type = ?",
@@ -156,55 +248,120 @@ def _supersede_us_lot_snapshots(
     ).fetchall()
     prior_sf_ids = [r["id"] for r in prior_sf_rows]
     if not prior_sf_ids:
-        return
+        return active_lots, None
 
     sf_placeholders = ",".join("?" for _ in prior_sf_ids)
-    lot_keys = {
-        (
-            lot["source_system"],
-            lot["broker_platform"],
-            lot["symbol"],
-            lot.get("share_source") or "",
-        )
-        for lot in us_lots
-    }
-    holding_keys = {(lot["source_system"], lot["symbol"]) for lot in us_lots}
 
-    for src_sys, broker, sym, share_src in lot_keys:
-        conn.execute(
+    # Refuse to overwrite a newer US snapshot with an older period_end.
+    incoming_dt = str(period_end)[:10] if period_end and len(str(period_end).strip()) >= 10 else None
+    if incoming_dt:
+        dt_row = conn.execute(
             f"""
-            DELETE FROM us_stock_lots
+            SELECT MAX(period_end) AS max_dt
+            FROM source_files
             WHERE user_id = ?
-              AND source_file_id IN ({sf_placeholders})
-              AND source_system = ?
-              AND broker_platform = ?
-              AND symbol = ?
-              AND COALESCE(share_source, '') = ?
+              AND id IN ({sf_placeholders})
+              AND period_end IS NOT NULL
             """,
-            [user_id, *prior_sf_ids, src_sys, broker, sym, share_src],
-        )
+            [user_id, *prior_sf_ids],
+        ).fetchone()
+        existing_max_dt = str(dt_row["max_dt"])[:10] if dt_row and dt_row.get("max_dt") else None
+        if existing_max_dt and incoming_dt < existing_max_dt:
+            return (
+                [],
+                f"Incoming US lot snapshot ({incoming_dt}) is older than existing snapshot ({existing_max_dt}); kept newer lots.",
+            )
 
-    for src_sys, sym in holding_keys:
-        conn.execute(
-            f"""
-            DELETE FROM consolidated_holdings
-            WHERE user_id = ?
-              AND source_file_id IN ({sf_placeholders})
-              AND source_system = ?
-              AND symbol = ?
-            """,
-            [user_id, *prior_sf_ids, src_sys, sym],
-        )
-        conn.execute(
-            f"""
-            DELETE FROM consolidated_transactions
-            WHERE user_id = ?
-              AND source_file_id IN ({sf_placeholders})
-              AND source_system = ?
-              AND symbol = ?
-            """,
-            [user_id, *prior_sf_ids, src_sys, sym],
-        )
+    if replace_account:
+        brokers = sorted({str(lot["broker_platform"]) for lot in us_lots if lot.get("broker_platform")})
+        for broker in brokers:
+            sym_rows = conn.execute(
+                f"""
+                SELECT DISTINCT source_system, symbol
+                FROM us_stock_lots
+                WHERE user_id = ?
+                  AND source_file_id IN ({sf_placeholders})
+                  AND broker_platform = ?
+                """,
+                [user_id, *prior_sf_ids, broker],
+            ).fetchall()
+            conn.execute(
+                f"""
+                DELETE FROM us_stock_lots
+                WHERE user_id = ?
+                  AND source_file_id IN ({sf_placeholders})
+                  AND broker_platform = ?
+                """,
+                [user_id, *prior_sf_ids, broker],
+            )
+            for sr in sym_rows:
+                conn.execute(
+                    f"""
+                    DELETE FROM consolidated_holdings
+                    WHERE user_id = ?
+                      AND source_file_id IN ({sf_placeholders})
+                      AND source_system = ?
+                      AND symbol = ?
+                    """,
+                    [user_id, *prior_sf_ids, sr["source_system"], sr["symbol"]],
+                )
+                conn.execute(
+                    f"""
+                    DELETE FROM consolidated_transactions
+                    WHERE user_id = ?
+                      AND source_file_id IN ({sf_placeholders})
+                      AND source_system = ?
+                      AND symbol = ?
+                    """,
+                    [user_id, *prior_sf_ids, sr["source_system"], sr["symbol"]],
+                )
+    else:
+        lot_keys = {
+            (
+                lot["source_system"],
+                lot["broker_platform"],
+                lot["symbol"],
+                lot.get("share_source") or "",
+            )
+            for lot in us_lots
+        }
+        holding_keys = {(lot["source_system"], lot["symbol"]) for lot in us_lots}
+
+        for src_sys, broker, sym, share_src in lot_keys:
+            conn.execute(
+                f"""
+                DELETE FROM us_stock_lots
+                WHERE user_id = ?
+                  AND source_file_id IN ({sf_placeholders})
+                  AND source_system = ?
+                  AND broker_platform = ?
+                  AND symbol = ?
+                  AND COALESCE(share_source, '') = ?
+                """,
+                [user_id, *prior_sf_ids, src_sys, broker, sym, share_src],
+            )
+
+        for src_sys, sym in holding_keys:
+            conn.execute(
+                f"""
+                DELETE FROM consolidated_holdings
+                WHERE user_id = ?
+                  AND source_file_id IN ({sf_placeholders})
+                  AND source_system = ?
+                  AND symbol = ?
+                """,
+                [user_id, *prior_sf_ids, src_sys, sym],
+            )
+            conn.execute(
+                f"""
+                DELETE FROM consolidated_transactions
+                WHERE user_id = ?
+                  AND source_file_id IN ({sf_placeholders})
+                  AND source_system = ?
+                  AND symbol = ?
+                """,
+                [user_id, *prior_sf_ids, src_sys, sym],
+            )
 
     for sf_id in prior_sf_ids:
         rem = conn.execute(
@@ -213,6 +370,8 @@ def _supersede_us_lot_snapshots(
         ).fetchone()
         if rem and rem["cnt"] == 0:
             conn.execute("DELETE FROM source_files WHERE id = ?", (sf_id,))
+
+    return active_lots, None
 
 
 def _norm_ledger_amount(val: Any) -> Decimal:
@@ -353,8 +512,9 @@ def persist_parsed_statement(
     existing_ledger_sigs: set,
     existing_order_keys: set,
     commit: bool = True,
+    replace_account: bool = False,
 ) -> Dict[str, Any]:
-    """Persist a ParsedStatement to Postgres, handling deduplication and US lot snapshot replacement."""
+    """Persist a ParsedStatement to Postgres, handling deduplication and snapshot replacement."""
     dedup_txs = []
     new_order_keys_this_file = set()
     for tx in parsed.transactions:
@@ -388,14 +548,32 @@ def persist_parsed_statement(
         existing_ledger_sigs.add(sig)
         dedup_ledger.append(fl)
 
-    _supersede_us_lot_snapshots(conn, user_id, parsed.statement_type, parsed.us_lots)
-    _supersede_indian_holdings_snapshots(conn, user_id, parsed.statement_type, parsed.holdings)
+    lots_to_insert, us_skip_reason = _supersede_us_lot_snapshots(
+        conn,
+        user_id,
+        parsed.statement_type,
+        parsed.us_lots,
+        period_end=parsed.period_end,
+        replace_account=replace_account,
+    )
+    insert_holdings, in_skip_reason = _supersede_indian_holdings_snapshots(
+        conn,
+        user_id,
+        parsed.statement_type,
+        parsed.holdings,
+        period_end=parsed.period_end,
+    )
+    holdings_to_insert = parsed.holdings if insert_holdings else []
+    if us_skip_reason:
+        # Older US lot snapshot was skipped -> also skip derived US holdings/transactions
+        holdings_to_insert = []
+        dedup_txs = []
 
     total_rows = (
-        len(parsed.holdings)
+        len(holdings_to_insert)
         + len(dedup_txs)
         + len(dedup_ledger)
-        + len(parsed.us_lots)
+        + len(lots_to_insert)
         + len(parsed.bank_transactions)
         + len(parsed.epf_entries)
     )
@@ -418,7 +596,7 @@ def persist_parsed_statement(
     )
     source_file_id = cur.lastrowid
 
-    for h in parsed.holdings:
+    for h in holdings_to_insert:
         conn.execute(
             """
             INSERT INTO consolidated_holdings (
@@ -511,7 +689,7 @@ def persist_parsed_statement(
             ),
         )
 
-    for lot in parsed.us_lots:
+    for lot in lots_to_insert:
         conn.execute(
             """
             INSERT INTO us_stock_lots (
@@ -609,16 +787,19 @@ def persist_parsed_statement(
 
     if commit:
         conn.commit()
+    skip_reasons = [r for r in (in_skip_reason, us_skip_reason) if r]
     return {
         "filename": file_path.name,
         "status": "imported",
         "statement_type": parsed.statement_type,
-        "holdings_count": len(parsed.holdings),
+        "holdings_count": len(holdings_to_insert),
         "transactions_count": len(dedup_txs),
         "fund_ledger_count": len(dedup_ledger),
-        "us_lots_count": len(parsed.us_lots),
+        "us_lots_count": len(lots_to_insert),
         "bank_tx_count": len(parsed.bank_transactions),
         "epf_count": len(parsed.epf_entries),
+        "holdings_skipped_older_snapshot": bool(skip_reasons),
+        "warnings": skip_reasons,
     }
 
 
@@ -771,6 +952,15 @@ def preview_staged_file(
             warnings.append(
                 f"Approving this upload will replace {supersedes_count} existing lot(s) for the matching symbol/source."
             )
+
+        if parsed.statement_type in _INDIAN_HOLDINGS_SNAPSHOT_TYPES and parsed.holdings:
+            _, existing_max_dt = _get_existing_indian_max_as_of(conn, user_id, parsed.statement_type)
+            incoming_dt = _extract_snapshot_date(parsed.holdings, parsed.period_end)
+            if incoming_dt and existing_max_dt and incoming_dt < existing_max_dt:
+                warnings.append(
+                    f"This holdings snapshot ({incoming_dt}) is older than your existing snapshot ({existing_max_dt}); "
+                    "approving will keep the newer holdings."
+                )
 
         balance_checks: List[Dict[str, Any]] = []
         if parsed.bank_transactions:

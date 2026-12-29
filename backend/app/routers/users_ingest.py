@@ -628,6 +628,7 @@ class ApprovedFilePayload(BaseModel):
     us_lots: List[UsStockLotRow] = []
     bank_transactions: List[BankTransactionRow] = []
     epf_entries: List[EpfEntryRow] = []
+    replace_account: bool = False
 
     @field_validator("filename", "statement_type")
     @classmethod
@@ -719,8 +720,9 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
             bank_transactions = [bt.model_dump() for bt in af.bank_transactions]
             epf_entries = [epf.model_dump() for epf in af.epf_entries]
             if af.statement_type in _US_LOT_SNAPSHOT_TYPES and us_lots:
-                holdings = _aggregate_lots_to_holdings(us_lots)
-                transactions = _lots_to_transactions(us_lots)
+                active_us_lots = [lot for lot in us_lots if Decimal(str(lot.get("quantity") or 0)) > 0]
+                holdings = _aggregate_lots_to_holdings(active_us_lots)
+                transactions = _lots_to_transactions(active_us_lots)
 
             parsed = ParsedStatement(
                 statement_type=af.statement_type,
@@ -749,6 +751,7 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
                 existing_ledger_sigs,
                 existing_order_keys,
                 commit=False,
+                replace_account=af.replace_account,
             )
             results.append(res)
 

@@ -749,6 +749,180 @@ def test_upload_commit_rejects_invalid_rows_with_422(pg_data_dir, pg_user):
         assert res.status_code == 422, f"Expected 422 for {approved_file['filename']}, got {res.status_code}: {res.text}"
 
 
+def test_holdings_snapshot_replacement_and_older_snapshot_guard_real_pg(pg_data_dir):
+    from app.parsers.base import ParsedStatement
+
+    conn = db_mod.get_connection()
+    uid = conn.execute(
+        "INSERT INTO users (name, slug, email) VALUES (?, ?, ?)",
+        ("Snap Tester", "snap-tester", "snap@example.com"),
+    ).lastrowid
+    conn.commit()
+    try:
+        # 1. CAMS PDF: May then June -> June replaces May holdings while keeping May tx
+        cams_may = ParsedStatement(
+            statement_type="cams_pdf_cas",
+            holdings=[
+                {
+                    "source_system": "CAMS_PDF", "asset_class": "Mutual Fund",
+                    "instrument_name": "Alpha Fund", "folio_no": "111", "source_platform": "CAMS",
+                    "quantity": "10", "invested_value": "1000", "current_value": "1100", "unrealized_pnl": "100",
+                    "as_of_date": "2025-05-31",
+                }
+            ],
+            transactions=[
+                {
+                    "source_system": "CAMS_PDF", "asset_class": "Mutual Fund",
+                    "instrument_name": "Alpha Fund", "folio_no": "111", "transaction_type": "BUY",
+                    "quantity": "10", "unit_price": "100", "gross_amount": "1000",
+                    "execution_date": "2025-05-10", "order_status": "Executed",
+                }
+            ],
+        )
+        r1 = ingest_mod.persist_parsed_statement(conn, uid, Path("cams_may.pdf"), "h_cams_may", cams_may, set(), set())
+        assert r1["holdings_count"] == 1 and r1["transactions_count"] == 1
+
+        cams_jun = ParsedStatement(
+            statement_type="cams_pdf_cas",
+            holdings=[
+                {
+                    "source_system": "CAMS_PDF", "asset_class": "Mutual Fund",
+                    "instrument_name": "Alpha Fund", "folio_no": "111", "source_platform": "CAMS",
+                    "quantity": "12", "invested_value": "1200", "current_value": "1400", "unrealized_pnl": "200",
+                    "as_of_date": "2025-06-30",
+                }
+            ],
+            transactions=[],
+        )
+        r2 = ingest_mod.persist_parsed_statement(conn, uid, Path("cams_jun.pdf"), "h_cams_jun", cams_jun, set(), set())
+        assert r2["holdings_count"] == 1 and not r2["holdings_skipped_older_snapshot"]
+        h_rows = conn.execute(
+            "SELECT as_of_date, quantity FROM consolidated_holdings WHERE user_id = ? AND source_system = 'CAMS_PDF'",
+            (uid,),
+        ).fetchall()
+        assert len(h_rows) == 1
+        assert str(h_rows[0]["as_of_date"])[:10] == "2025-06-30"
+        tx_cnt = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM consolidated_transactions WHERE user_id = ? AND source_system = 'CAMS_PDF'",
+            (uid,),
+        ).fetchone()["cnt"]
+        assert tx_cnt == 1
+
+        # 2. Older CAMS PDF (April) MUST NOT overwrite June holdings
+        cams_apr = ParsedStatement(
+            statement_type="cams_pdf_cas",
+            holdings=[
+                {
+                    "source_system": "CAMS_PDF", "asset_class": "Mutual Fund",
+                    "instrument_name": "Alpha Fund", "folio_no": "111", "source_platform": "CAMS",
+                    "quantity": "8", "invested_value": "800", "current_value": "850", "unrealized_pnl": "50",
+                    "as_of_date": "2025-04-30",
+                }
+            ],
+            transactions=[],
+        )
+        r3 = ingest_mod.persist_parsed_statement(conn, uid, Path("cams_apr.pdf"), "h_cams_apr", cams_apr, set(), set())
+        assert r3["holdings_skipped_older_snapshot"] is True
+        assert r3["holdings_count"] == 0
+        h_rows = conn.execute(
+            "SELECT as_of_date FROM consolidated_holdings WHERE user_id = ? AND source_system = 'CAMS_PDF'",
+            (uid,),
+        ).fetchall()
+        assert len(h_rows) == 1 and str(h_rows[0]["as_of_date"])[:10] == "2025-06-30"
+
+        # 3. CDSL CAS preserves distinct months (May & June), replaces duplicate June
+        for fh, dt_s, val in (
+            ("h_cas_may", "2025-05-31", "1000"),
+            ("h_cas_jun_1", "2025-06-30", "1100"),
+            ("h_cas_jun_2", "2025-06-30", "1200"),
+        ):
+            cas_stmt = ParsedStatement(
+                statement_type="cdsl_cas",
+                holdings=[
+                    {
+                        "source_system": "CDSL_CAS", "asset_class": "Equity",
+                        "instrument_name": "Demo Eq", "isin": "INE000000099", "source_platform": "CDSL",
+                        "quantity": "10", "invested_value": "0", "current_value": val, "unrealized_pnl": "0",
+                        "as_of_date": dt_s,
+                    }
+                ],
+            )
+            ingest_mod.persist_parsed_statement(conn, uid, Path(f"{fh}.pdf"), fh, cas_stmt, set(), set())
+        cas_rows = conn.execute(
+            "SELECT as_of_date, current_value FROM consolidated_holdings WHERE user_id = ? AND source_system = 'CDSL_CAS' ORDER BY as_of_date",
+            (uid,),
+        ).fetchall()
+        assert [(str(r["as_of_date"])[:10], float(r["current_value"])) for r in cas_rows] == [
+            ("2025-05-31", 1000.0),
+            ("2025-06-30", 1200.0),
+        ]
+
+        # 4. US lot replace_account=True removes fully sold omitted symbol; older snapshot refused
+        us_jun = ParsedStatement(
+            statement_type="us_rsu_lots",
+            period_end="2025-06-30",
+            us_lots=[
+                {
+                    "source_system": "US_RSU", "broker_platform": "Fidelity", "asset_class": "Equity",
+                    "symbol": "OLDCO", "instrument_name": "Old Co", "share_source": "RS",
+                    "acquired_date": "2024-01-10", "quantity": "5", "cost_per_share": "100",
+                    "cost_basis": "500", "current_price": "120", "market_value": "600",
+                    "gain_loss": "100", "holding_period": "Long Term",
+                },
+                {
+                    "source_system": "US_RSU", "broker_platform": "Fidelity", "asset_class": "Equity",
+                    "symbol": "NEWCO", "instrument_name": "New Co", "share_source": "RS",
+                    "acquired_date": "2024-02-10", "quantity": "3", "cost_per_share": "100",
+                    "cost_basis": "300", "current_price": "150", "market_value": "450",
+                    "gain_loss": "150", "holding_period": "Long Term",
+                },
+            ],
+        )
+        ingest_mod.persist_parsed_statement(conn, uid, Path("us_jun.csv"), "h_us_jun", us_jun, set(), set())
+
+        us_jul = ParsedStatement(
+            statement_type="us_rsu_lots",
+            period_end="2025-07-31",
+            us_lots=[
+                {
+                    "source_system": "US_RSU", "broker_platform": "Fidelity", "asset_class": "Equity",
+                    "symbol": "NEWCO", "instrument_name": "New Co", "share_source": "RS",
+                    "acquired_date": "2024-02-10", "quantity": "3", "cost_per_share": "100",
+                    "cost_basis": "300", "current_price": "160", "market_value": "480",
+                    "gain_loss": "180", "holding_period": "Long Term",
+                },
+            ],
+        )
+        ingest_mod.persist_parsed_statement(
+            conn, uid, Path("us_jul.csv"), "h_us_jul", us_jul, set(), set(), replace_account=True
+        )
+        syms = [r["symbol"] for r in conn.execute("SELECT symbol FROM us_stock_lots WHERE user_id = ?", (uid,)).fetchall()]
+        assert syms == ["NEWCO"]
+
+        # Older May US snapshot MUST NOT overwrite July NEWCO
+        us_may = ParsedStatement(
+            statement_type="us_rsu_lots",
+            period_end="2025-05-31",
+            us_lots=[
+                {
+                    "source_system": "US_RSU", "broker_platform": "Fidelity", "asset_class": "Equity",
+                    "symbol": "OLDCO", "instrument_name": "Old Co", "share_source": "RS",
+                    "acquired_date": "2024-01-10", "quantity": "5", "cost_per_share": "100",
+                    "cost_basis": "500", "current_price": "110", "market_value": "550",
+                    "gain_loss": "50", "holding_period": "Long Term",
+                },
+            ],
+        )
+        r_old_us = ingest_mod.persist_parsed_statement(conn, uid, Path("us_may.csv"), "h_us_may", us_may, set(), set())
+        assert r_old_us["holdings_skipped_older_snapshot"] is True
+        syms_after = [r["symbol"] for r in conn.execute("SELECT symbol FROM us_stock_lots WHERE user_id = ?", (uid,)).fetchall()]
+        assert syms_after == ["NEWCO"]
+    finally:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        conn.commit()
+        conn.close()
+
+
 def test_dividends_and_tax_simulation_real_pg(pg_data_dir, pg_user):
     client = TestClient(app, base_url="http://127.0.0.1")
     old_acq = date.today() - timedelta(days=900)

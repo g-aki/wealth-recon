@@ -44,6 +44,16 @@ class _FakeConn:
                 [{"id": sf["id"]} for sf in self.source_files if sf["user_id"] == uid and sf["statement_type"] == stype]
             )
 
+        if q.startswith("SELECT MAX(AS_OF_DATE) AS MAX_DT FROM CONSOLIDATED_HOLDINGS"):
+            uid = params[0]
+            sf_ids = set(params[1:])
+            dts = [
+                h["as_of_date"]
+                for h in self.holdings
+                if h["user_id"] == uid and h["source_file_id"] in sf_ids and h.get("as_of_date")
+            ]
+            return _FakeCursor([{"max_dt": max(dts) if dts else None}])
+
         if q.startswith("DELETE FROM CONSOLIDATED_HOLDINGS WHERE USER_ID = ? AND SOURCE_FILE_ID IN"):
             uid = params[0]
             sf_ids = set(params[1:])
@@ -95,6 +105,8 @@ def test_indian_holdings_snapshot_types_configured():
         "paytm_mf_holdings",
         "paytm_stocks_holdings",
         "zerodha_stocks_holdings",
+        "cams_pdf_cas",
+        "cams_xls_holdings",
     }
 
 

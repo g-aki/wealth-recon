@@ -633,7 +633,7 @@ def test_commit_staged_upload_keeps_both_versions_with_same_filename(tmp_path):
         def close(self):
             return None
 
-    def _fake_persist(_c, _u, fp, _fh, _p, _ls, _ok, commit=True):
+    def _fake_persist(_c, _u, fp, _fh, _p, _ls, _ok, commit=True, **_kwargs):
         assert commit is False
         saved_paths.append(fp)
         return {"filename": fp.name, "status": "imported"}
