@@ -373,9 +373,16 @@ def get_data_completeness_summary(conn, user_id: int) -> Dict[str, Any]:
     fx_row = conn.execute("SELECT COUNT(*) AS cnt FROM fx_rates").fetchone()
     missing_fx = bool((us_row and int(us_row["cnt"]) > 0) and (not fx_row or int(fx_row["cnt"]) == 0))
 
-    status = "COMPLETE" if (open_count == 0 and pending_ca == 0 and not missing_fx) else "ATTENTION_NEEDED"
+    has_scanned = len(rows) > 0
+    if not has_scanned and pending_ca == 0 and not missing_fx:
+        status = "NOT_SCANNED"
+    elif open_count == 0 and pending_ca == 0 and not missing_fx:
+        status = "COMPLETE"
+    else:
+        status = "ATTENTION_NEEDED"
     return {
         "completeness_status": status,
+        "has_scanned": has_scanned,
         "open_issues_count": open_count,
         "acknowledged_issues_count": ack_count,
         "resolved_issues_count": resolved_count,

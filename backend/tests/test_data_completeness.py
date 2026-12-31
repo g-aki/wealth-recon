@@ -82,11 +82,24 @@ def test_data_completeness_summary_complete_vs_attention_needed():
 
 
 def test_data_completeness_api_endpoint():
-    fake_conn = _FakeCompletenessConn(issues=[], pending_ca=0, us_lots=0, fx_rates=1)
-    with patch("app.routers.audit_analytics.get_connection", return_value=fake_conn):
+    unscanned_conn = _FakeCompletenessConn(issues=[], pending_ca=0, us_lots=0, fx_rates=1)
+    with patch("app.routers.audit_analytics.get_connection", return_value=unscanned_conn):
         res = TestClient(app, base_url="http://127.0.0.1").get("/api/data-quality/completeness?user_id=1")
     assert res.status_code == 200
-    assert res.json()["completeness_status"] == "COMPLETE"
+    assert res.json()["completeness_status"] == "NOT_SCANNED"
+    assert res.json()["has_scanned"] is False
+
+    scanned_clean_conn = _FakeCompletenessConn(
+        issues=[{"status": "RESOLVED", "category": "EPF", "severity": "MEDIUM"}],
+        pending_ca=0,
+        us_lots=0,
+        fx_rates=1,
+    )
+    with patch("app.routers.audit_analytics.get_connection", return_value=scanned_clean_conn):
+        res2 = TestClient(app, base_url="http://127.0.0.1").get("/api/data-quality/completeness?user_id=1")
+    assert res2.status_code == 200
+    assert res2.json()["completeness_status"] == "COMPLETE"
+    assert res2.json()["has_scanned"] is True
 
 
 class _FakeRawCursor:

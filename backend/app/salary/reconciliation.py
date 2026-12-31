@@ -24,12 +24,22 @@ def _expected_pay_date(year: int, month: int) -> date:
     return date(year, month, last_day)
 
 
+_GENERIC_EMPLOYER_WORDS = {
+    "india", "private", "limited", "ltd", "pvt", "corp", "corporation",
+    "company", "technologies", "technology", "solutions", "services", "software",
+    "systems", "global", "holdings", "international", "group",
+}
+
+
 def _narration_matches_employer(narration: str, employer_name: str) -> bool:
     nar_low = narration.lower()
-    tokens = [t for t in employer_name.lower().split() if len(t) >= 4]
+    tokens = [
+        t for t in employer_name.lower().replace(".", " ").split()
+        if len(t) >= 4 and t not in _GENERIC_EMPLOYER_WORDS
+    ]
     if any(t in nar_low for t in tokens):
         return True
-    return any(k in nar_low for k in ("salary", "payroll", "sal cr", "neft cr", "imps"))
+    return any(k in nar_low for k in ("salary", "payroll", "sal cr", "sal credit", "salary credit", "sal/", "pay cr"))
 
 
 def reconcile_salary_with_bank(

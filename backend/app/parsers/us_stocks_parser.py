@@ -325,9 +325,12 @@ class UsRsuLotParser(BasePlatformParser):
         if header_idx is None:
             return ParsedStatement(statement_type="us_rsu_lots")
 
-        # Infer symbol from filename prefix if formatted like TICKER_...csv
-        stem_match = re.match(r"^([A-Z]{2,5})[_\-\s]", file_path.stem.upper())
-        symbol = stem_match.group(1) if stem_match else "UNKNOWN_SYMBOL"
+        # Never guess ticker from filename stem (e.g. RSU_lots.csv would become "RSU");
+        # always ask the user to confirm the ticker symbol before commit.
+        symbol = "UNKNOWN_SYMBOL"
+        warnings = [
+            "RSU/ESPP CSV does not contain a ticker symbol column; please confirm the stock ticker before approving."
+        ]
 
         lower_name = file_path.stem.lower()
         if "fidelity" in lower_name or "fidility" in lower_name:
@@ -395,6 +398,7 @@ class UsRsuLotParser(BasePlatformParser):
             us_lots=lots,
             period_start=min(dates) if dates else None,
             period_end=max(dates) if dates else None,
+            warnings=warnings,
         )
 
 

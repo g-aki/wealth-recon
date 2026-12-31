@@ -208,7 +208,9 @@ def test_us_stocks_csv_parsers_golden_invariants(tmp_path: Path):
     parsed_r = rsu_parser.parse(rsu_csv)
     assert parsed_r.statement_type == "us_rsu_lots"
     assert len(parsed_r.us_lots) == 1
-    assert parsed_r.us_lots[0]["symbol"] == "ACME"
+    # Never guess ticker from filename stem — always prompt user to confirm
+    assert parsed_r.us_lots[0]["symbol"] == "UNKNOWN_SYMBOL"
+    assert parsed_r.warnings
     assert parsed_r.us_lots[0]["broker_platform"] == "E*TRADE"
 
 

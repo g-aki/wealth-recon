@@ -161,19 +161,32 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
         cams_mf_txs = [t for t in in_txs if t["source_system"] == "CAMS_PDF" and t["asset_class"] == "Mutual Fund"]
         zerodha_txs = [t for t in in_txs if t["source_system"] == "Zerodha"]
 
-        # Platform-level cashflow XIRR (transaction-based)
+        # Totals (full holdings for reporting)
         groww_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Groww"), 0.0)
         groww_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Groww"), 0.0)
         paytm_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Paytm_PDF"), 0.0)
+        paytm_eq_cur = sum(
+            (
+                float(Decimal(str(h["current_value"])))
+                for h in holdings
+                if h["source_system"] == "Paytm_PDF" and h["asset_class"] != "Mutual Fund"
+            ),
+            0.0,
+        )
+        paytm_mf_cur = sum(
+            (
+                float(Decimal(str(h["current_value"])))
+                for h in holdings
+                if h["source_system"] == "Paytm_PDF" and h["asset_class"] == "Mutual Fund"
+            ),
+            0.0,
+        )
         paytm_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Paytm_PDF"), 0.0)
         zerodha_cur = sum((float(Decimal(str(h["current_value"]))) for h in holdings if h["source_system"] == "Zerodha"), 0.0)
         zerodha_inv = sum((float(Decimal(str(h["invested_value"]))) for h in holdings if h["source_system"] == "Zerodha"), 0.0)
 
-        groww_cfs = _tx_to_cf(groww_txs) + ([(today, groww_cur)] if groww_cur > 0 else [])
-        paytm_cfs = _tx_to_cf(paytm_eq + paytm_ats_gap + paytm_mf_txs) + ([(today, paytm_cur)] if paytm_cur > 0 else [])
-        zerodha_cfs = _tx_to_cf(zerodha_txs) + ([(today, zerodha_cur)] if zerodha_cur > 0 else [])
-
         # Ledger cashflow XIRR (bank deposits/withdrawals to broker wallets)
+        # Note: Paytm MF purchases bypass the equity broker wallet, so only equity/ETF/bond holdings are included.
         def _ledger_xirr(platform_name: str, terminal_holdings: float) -> Optional[float]:
             p_rows = [r for r in ledger_rows if r["source_platform"] == platform_name]
             if not p_rows:
@@ -195,11 +208,8 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
 
         all_in_cur = groww_cur + paytm_cur + zerodha_cur
         all_in_inv = groww_inv + paytm_inv + zerodha_inv
-        all_in_cfs = _tx_to_cf(groww_txs + paytm_eq + paytm_ats_gap + paytm_mf_txs + zerodha_txs)
-        if all_in_cur > 0:
-            all_in_cfs.append((today, all_in_cur))
 
-        # Per-holding India XIRR
+        # Per-holding India XIRR (build matched-cashflow sets first so platform XIRR excludes unmatched holdings)
         cams_by_folio: Dict[str, List[Dict[str, Any]]] = {}
         for t in cams_mf_txs:
             cams_by_folio.setdefault(_norm_folio(t.get("folio_no")), []).append(t)
@@ -220,9 +230,22 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                 zerodha_by_isin.setdefault(t["isin"], []).append(t)
 
         holding_xirrs: List[Dict[str, Any]] = []
+        matched_cfs_by_platform: Dict[str, List[Tuple[date, float]]] = {
+            "Groww": [],
+            "Paytm Money": [],
+            "Zerodha": [],
+        }
+        matched_cur_by_platform: Dict[str, float] = {"Groww": 0.0, "Paytm Money": 0.0, "Zerodha": 0.0}
+        excluded_by_platform: Dict[str, List[Dict[str, Any]]] = {"Groww": [], "Paytm Money": [], "Zerodha": []}
+
         for h in holdings:
             inv = float(Decimal(str(h["invested_value"])))
             cur = float(Decimal(str(h["current_value"])))
+            plat_label = (
+                "Zerodha"
+                if h["source_system"] == "Zerodha"
+                else ("Paytm Money" if h["source_platform"] in ("Paytm Money", "External") else "Groww")
+            )
             matched_txs: List[Dict[str, Any]] = []
             if h["source_system"] == "Zerodha":
                 matched_txs = zerodha_by_isin.get(h.get("isin") or "", [])
@@ -249,7 +272,22 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                     nm = _norm_name(h["instrument_name"])
                     matched_txs = [t for t in groww_txs if t["asset_class"] == "Mutual Fund" and _norm_name(t["instrument_name"]) == nm]
 
-            cfs = _tx_to_cf(matched_txs)
+            tx_cfs = _tx_to_cf(matched_txs)
+            if tx_cfs:
+                matched_cfs_by_platform[plat_label].extend(tx_cfs)
+                matched_cur_by_platform[plat_label] += cur
+            else:
+                excluded_by_platform[plat_label].append(
+                    {
+                        "instrument_name": h["instrument_name"],
+                        "platform": plat_label,
+                        "asset_class": h["asset_class"],
+                        "current_value": round(cur, 2),
+                        "reason": "NO_MATCHING_CASHFLOWS",
+                    }
+                )
+
+            cfs = list(tx_cfs)
             if cur > 0:
                 cfs.append((today, cur))
             xirr_val = compute_xirr(cfs)
@@ -261,7 +299,7 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
             holding_xirrs.append(
                 {
                     "instrument_name": h["instrument_name"],
-                    "platform": "Zerodha" if h["source_system"] == "Zerodha" else ("Paytm Money" if h["source_platform"] in ("Paytm Money", "External") else "Groww"),
+                    "platform": plat_label,
                     "asset_class": h["asset_class"],
                     "invested_value": round(inv, 2),
                     "current_value": round(cur, 2),
@@ -272,6 +310,29 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                 }
             )
         holding_xirrs.sort(key=lambda x: x["current_value"], reverse=True)
+
+        # Platform-level XIRR uses ONLY holdings with matching cashflows (excludes external/unmatched holdings)
+        groww_cfs = list(matched_cfs_by_platform["Groww"]) + (
+            [(today, matched_cur_by_platform["Groww"])] if matched_cur_by_platform["Groww"] > 0 else []
+        )
+        paytm_cfs = list(matched_cfs_by_platform["Paytm Money"]) + (
+            [(today, matched_cur_by_platform["Paytm Money"])] if matched_cur_by_platform["Paytm Money"] > 0 else []
+        )
+        zerodha_cfs = list(matched_cfs_by_platform["Zerodha"]) + (
+            [(today, matched_cur_by_platform["Zerodha"])] if matched_cur_by_platform["Zerodha"] > 0 else []
+        )
+        all_matched_cur = sum(matched_cur_by_platform.values())
+        all_in_cfs = (
+            list(matched_cfs_by_platform["Groww"])
+            + list(matched_cfs_by_platform["Paytm Money"])
+            + list(matched_cfs_by_platform["Zerodha"])
+            + ([(today, all_matched_cur)] if all_matched_cur > 0 else [])
+        )
+        all_excluded = (
+            excluded_by_platform["Groww"]
+            + excluded_by_platform["Paytm Money"]
+            + excluded_by_platform["Zerodha"]
+        )
 
         # US Portfolio XIRR (USD)
         us_cfs: List[Tuple[date, float]] = []
@@ -316,6 +377,9 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
             "portfolio_in": {
                 "invested": round(all_in_inv, 2),
                 "current_value": round(all_in_cur, 2),
+                "matched_current_value": round(all_matched_cur, 2),
+                "excluded_value": round(sum(e["current_value"] for e in all_excluded), 2),
+                "excluded_holdings_count": len(all_excluded),
                 "abs_return_pct": round(((all_in_cur - all_in_inv) / all_in_inv) * 100.0, 2) if all_in_inv > 0 else 0.0,
                 "xirr_pct": compute_xirr(all_in_cfs),
             },
@@ -323,6 +387,9 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                 "Groww": {
                     "invested": round(groww_inv, 2),
                     "current_value": round(groww_cur, 2),
+                    "matched_current_value": round(matched_cur_by_platform["Groww"], 2),
+                    "excluded_value": round(sum(e["current_value"] for e in excluded_by_platform["Groww"]), 2),
+                    "excluded_holdings": excluded_by_platform["Groww"],
                     "abs_return_pct": round(((groww_cur - groww_inv) / groww_inv) * 100.0, 2) if groww_inv > 0 else 0.0,
                     "tx_xirr_pct": compute_xirr(groww_cfs),
                     "ledger_xirr_pct": _ledger_xirr("Groww", groww_cur),
@@ -330,18 +397,26 @@ def get_xirr_analysis(user_id: int = 1, as_of: str | None = None) -> Dict[str, A
                 "Paytm Money": {
                     "invested": round(paytm_inv, 2),
                     "current_value": round(paytm_cur, 2),
+                    "matched_current_value": round(matched_cur_by_platform["Paytm Money"], 2),
+                    "excluded_value": round(sum(e["current_value"] for e in excluded_by_platform["Paytm Money"]), 2),
+                    "excluded_holdings": excluded_by_platform["Paytm Money"],
+                    "ledger_excluded_mf_value": round(paytm_mf_cur, 2),
                     "abs_return_pct": round(((paytm_cur - paytm_inv) / paytm_inv) * 100.0, 2) if paytm_inv > 0 else 0.0,
                     "tx_xirr_pct": compute_xirr(paytm_cfs),
-                    "ledger_xirr_pct": _ledger_xirr("Paytm Money", paytm_cur),
+                    "ledger_xirr_pct": _ledger_xirr("Paytm Money", paytm_eq_cur),
                 },
                 "Zerodha": {
                     "invested": round(zerodha_inv, 2),
                     "current_value": round(zerodha_cur, 2),
+                    "matched_current_value": round(matched_cur_by_platform["Zerodha"], 2),
+                    "excluded_value": round(sum(e["current_value"] for e in excluded_by_platform["Zerodha"]), 2),
+                    "excluded_holdings": excluded_by_platform["Zerodha"],
                     "abs_return_pct": round(((zerodha_cur - zerodha_inv) / zerodha_inv) * 100.0, 2) if zerodha_inv > 0 else 0.0,
                     "tx_xirr_pct": compute_xirr(zerodha_cfs),
                     "ledger_xirr_pct": None,
                 },
             },
+            "excluded_holdings": all_excluded,
             "portfolio_us": {
                 "invested_usd": round(us_inv, 2),
                 "current_value_usd": round(us_cur, 2),

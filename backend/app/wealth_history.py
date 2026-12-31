@@ -193,15 +193,56 @@ def build_monthly_net_worth_series(
             if prev_net is not None and abs(prev_net) > 0
             else None
         )
+        valuation_basis = "MARKET_SNAPSHOT" if prov == "ACTUAL" else "COST_BASIS_RECONSTRUCTED"
+        contributions_inr: Optional[float] = None
+        market_growth_inr: Optional[float] = None
+        if prov == "RECONSTRUCTED":
+            contributions_inr = round(net_inr, 2)
+            market_growth_inr = None
+        else:
+            # For actual market snapshots, compute cumulative contributions/cost basis to separate growth
+            in_cost_m = 0.0
+            for tx in in_txs:
+                if str(tx.get("execution_date") or "")[:10] <= m_str:
+                    amt = float(tx.get("gross_amount") or 0)
+                    tt = str(tx.get("transaction_type") or "").upper()
+                    if tt == "BUY":
+                        in_cost_m += amt
+                    elif tt == "SELL":
+                        in_cost_m = max(0.0, in_cost_m - amt)
+            us_cost_m = sum(
+                float(l.get("cost_basis") or 0)
+                for l in us_lots
+                if str(l.get("acquired_date") or "")[:10] <= m_str
+            ) * usd_inr_rate
+            epf_cost_m = 0.0
+            for e in epf_entries:
+                if str(e.get("transaction_date") or "")[:10] <= m_str:
+                    epf_cost_m += float(e.get("ee_deposit") or 0) + float(e.get("er_deposit") or 0)
+                    epf_cost_m -= float(e.get("ee_withdrawal") or 0) + float(e.get("er_withdrawal") or 0)
+            bs_cost_m = 0.0
+            for it in bs_items:
+                sd = str(it.get("start_date") or "")[:10]
+                if sd and sd > m_str:
+                    continue
+                cat = str(it.get("category") or "").upper()
+                own = float(it.get("ownership_pct") if it.get("ownership_pct") is not None else 100.0) / 100.0
+                if cat != "LIABILITY" and cat != "INSURANCE":
+                    bs_cost_m += float(it.get("principal_or_cost") or it.get("current_value") or 0) * own
+            contributions_inr = round(in_cost_m + us_cost_m + max(0.0, epf_cost_m) + bs_cost_m - liab_inr, 2)
+            market_growth_inr = round(net_inr - contributions_inr, 2)
 
         series.append(
             {
                 "month": ym,
                 "snapshot_date": m_str,
                 "provenance": prov,
+                "valuation_basis": valuation_basis,
                 "gross_assets_inr": round(gross_inr, 2),
                 "total_liabilities_inr": round(liab_inr, 2),
                 "net_worth_inr": round(net_inr, 2),
+                "contributions_inr": contributions_inr,
+                "market_growth_inr": market_growth_inr,
                 "net_worth_usd": round(net_inr / usd_inr_rate, 2) if usd_inr_rate > 0 else 0.0,
                 "india_investments_inr": round(india_inr, 2),
                 "us_stocks_inr": round(us_inr_val, 2),

@@ -357,21 +357,25 @@ def compute_rebalance_plan(
 
 
 def save_allocation_targets(conn, user_id: int, targets: Dict[str, float]) -> Dict[str, float]:
-    total = sum(targets.values())
+    if not targets:
+        raise ValueError("At least one allocation target bucket is required")
+    for bucket, pct in targets.items():
+        if float(pct) < 0:
+            raise ValueError(f"Target allocation for '{bucket}' cannot be negative (got {pct}%)")
+    total = sum(float(v) for v in targets.values())
     if abs(total - 100.0) > 0.05:
         raise ValueError(f"Target allocations must sum to 100% (got {total:.2f}%)")
+    cur = conn._conn.cursor()
+    cur.execute("DELETE FROM allocation_targets WHERE user_id = %s", (user_id,))
     for bucket, pct in targets.items():
-        conn._conn.cursor().execute(
+        cur.execute(
             """
             INSERT INTO allocation_targets (user_id, bucket_name, target_pct, updated_at)
             VALUES (%s, %s, %s, NOW())
-            ON CONFLICT (user_id, bucket_name) DO UPDATE SET
-                target_pct = EXCLUDED.target_pct,
-                updated_at = NOW()
             """,
-            (user_id, bucket, pct),
+            (user_id, bucket, float(pct)),
         )
-    return targets
+    return {k: float(v) for k, v in targets.items()}
 
 
 def get_rebalance_analysis(conn, user_id: int, mode: str = "FRESH_INVESTMENT") -> Dict[str, Any]:

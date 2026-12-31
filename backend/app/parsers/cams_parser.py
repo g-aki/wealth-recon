@@ -56,12 +56,31 @@ def _parse_date(val: Any, datemode: int = 0) -> str:
 
 def _normalize_tx_type(raw_type: str, amount: Decimal) -> str:
     t = raw_type.strip().upper()
-    if "CANCEL" in t:
+    # Handle cancellations and reversals BEFORE amount < 0 so a reversed purchase is never treated as a SELL
+    if any(k in t for k in ("CANCEL", "REVERS", "REJECT", "VOID", "BOUNCE")):
         return "CANCELLED"
-    if "REDEMP" in t or "SWITCH OUT" in t or "SELL" in t or amount < 0:
+    if any(k in t for k in ("SWITCH OUT", "SWITCH-OUT", "REDEMP", "SELL", "SWP")):
         return "SELL"
-    if "SIP" in t or "PURCHASE" in t or "SWITCH IN" in t or "BUY" in t:
+    if any(
+        k in t
+        for k in (
+            "SYSTEMATIC INVESTMENT",
+            "SYS. INVESTMENT",
+            "SYS INVESTMENT",
+            "SIP",
+            "SWITCH IN",
+            "SWITCH-IN",
+            "REINVEST",
+            "DIVIDEND REINVEST",
+            "IDCW REINVEST",
+            "ADDITIONAL PURCHASE",
+            "PURCHASE",
+            "BUY",
+        )
+    ):
         return "BUY"
+    if amount < 0:
+        return "SELL"
     return t
 
 

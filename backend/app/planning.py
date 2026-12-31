@@ -48,13 +48,15 @@ def compute_goal_projection(goal: Dict[str, Any], ref: Optional[date] = None) ->
     months = _months_until(str(goal.get("target_date") or ""), ref=ref)
     years = months / 12.0
     target_amt = float(goal.get("target_amount") or 0)
-    inflation = float(goal.get("inflation_pct") or 6.0) / 100.0
+    raw_inf = goal.get("inflation_pct")
+    inflation = (float(raw_inf) if raw_inf not in (None, "") else 6.0) / 100.0
     inflated_target = target_amt * ((1.0 + inflation) ** years) if years > 0 else target_amt
 
     initial = float(goal.get("allocated_corpus") or 0)
     monthly = float(goal.get("monthly_contribution") or 0)
     step_up = float(goal.get("annual_step_up_pct") or 0)
-    base_ret = float(goal.get("expected_return_pct") or 12.0)
+    raw_ret = goal.get("expected_return_pct")
+    base_ret = float(raw_ret) if raw_ret not in (None, "") else 12.0
 
     cons_proj = _project_corpus(initial, monthly, step_up, max(0.0, base_ret - 3.0), months)
     base_proj = _project_corpus(initial, monthly, step_up, base_ret, months)

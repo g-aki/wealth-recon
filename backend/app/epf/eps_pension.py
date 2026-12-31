@@ -86,8 +86,14 @@ def calculate_eps_pension(
         )
 
     age = as_of_date.year - dob.year - ((as_of_date.month, as_of_date.day) < (dob.month, dob.day))
-    normal_date = date(dob.year + 58, dob.month, dob.day)
-    early_date = date(dob.year + 50, dob.month, dob.day)
+    try:
+        normal_date = date(dob.year + 58, dob.month, dob.day)
+    except ValueError:
+        normal_date = date(dob.year + 58, 2, 28)
+    try:
+        early_date = date(dob.year + 50, dob.month, dob.day)
+    except ValueError:
+        early_date = date(dob.year + 50, 2, 28)
 
     if age >= 58:
         return CalculationResult(

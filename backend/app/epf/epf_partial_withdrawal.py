@@ -43,10 +43,11 @@ def _eval_post_2025(
     prev_housing = int(decls.get("previous_housing_withdrawals", 0))
     prev_special_fy = int(decls.get("previous_special_withdrawals_fy", bal.previous_withdrawals_in_current_fy))
 
+    housing_max = int(rule.parameters.get("housing_max_count", 5))
     edu_rem = max(0, int(rule.parameters["education_max_count"]) - prev_edu)
     mar_rem = max(0, int(rule.parameters["marriage_max_count"]) - prev_mar)
     spec_rem = max(0, int(rule.parameters["special_max_per_fy"]) - prev_special_fy)
-    housing_rem = max(0, 1 - prev_housing)
+    housing_rem = max(0, housing_max - prev_housing)
 
     service_ok = svc_months >= min_service
     earliest_date: Optional[date] = None
@@ -84,6 +85,7 @@ def _eval_post_2025(
             "max_amount": float(max_withdrawable if (service_ok and housing_rem > 0) else Decimal("0.00")),
             "remaining_count": housing_rem,
             "conditions": [
+                f"Up to {housing_max} times ({housing_rem} remaining).",
                 f"Minimum {min_service} months service.",
                 "Subject to property ownership / home-loan eligibility conditions.",
             ],
