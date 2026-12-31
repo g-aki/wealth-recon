@@ -380,6 +380,90 @@ def _norm_ledger_amount(val: Any) -> Decimal:
     return Decimal(str(val)).quantize(Decimal("0.01"))
 
 
+def _norm_fp_text(val: Any) -> str:
+    return " ".join(str(val or "").strip().upper().split())
+
+
+def _norm_fp_dec(val: Any, places: str = "0.01") -> str:
+    if val is None or val == "":
+        return str(Decimal("0").quantize(Decimal(places)))
+    try:
+        return str(Decimal(str(val).strip().replace(",", "")).quantize(Decimal(places)))
+    except (InvalidOperation, ValueError):
+        return _norm_fp_text(val)
+
+
+def _hash_fp_parts(*parts: str) -> str:
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def compute_tx_base_fingerprint(tx: Dict[str, Any]) -> str:
+    ext_id = str(tx.get("external_order_id") or "").strip()
+    if ext_id:
+        return _hash_fp_parts(
+            "tx_oid",
+            _norm_fp_text(tx.get("source_system", "Groww")),
+            ext_id,
+            _norm_fp_text(tx.get("isin")),
+            str(tx.get("execution_date") or "")[:10],
+            _norm_fp_text(tx.get("transaction_type")),
+            _norm_fp_dec(tx.get("quantity"), "0.0001"),
+            _norm_fp_dec(tx.get("gross_amount"), "0.01"),
+        )
+    return _hash_fp_parts(
+        "tx",
+        _norm_fp_text(tx.get("source_system", "Groww")),
+        _norm_fp_text(tx.get("market", "IN")),
+        _norm_fp_text(tx.get("asset_class")),
+        _norm_fp_text(tx.get("instrument_name")),
+        _norm_fp_text(tx.get("isin")),
+        _norm_fp_text(tx.get("folio_no")),
+        _norm_fp_text(tx.get("transaction_type")),
+        str(tx.get("execution_date") or "")[:10],
+        _norm_fp_dec(tx.get("quantity"), "0.0001"),
+        _norm_fp_dec(tx.get("unit_price"), "0.0001"),
+        _norm_fp_dec(tx.get("gross_amount"), "0.01"),
+    )
+
+
+def compute_ledger_base_fingerprint(fl: Dict[str, Any]) -> str:
+    return _hash_fp_parts(
+        "fl",
+        _norm_fp_text(fl.get("source_platform")),
+        str(fl.get("transaction_date") or "")[:10],
+        _norm_fp_text(fl.get("transaction_type")),
+        _norm_fp_text(fl.get("narration")),
+        _norm_fp_dec(fl.get("debit"), "0.01"),
+        _norm_fp_dec(fl.get("credit"), "0.01"),
+        _norm_fp_dec(fl.get("balance"), "0.01"),
+    )
+
+
+def compute_bank_base_fingerprint(bt: Dict[str, Any]) -> str:
+    return _hash_fp_parts(
+        "bt",
+        _norm_fp_text(bt.get("bank_name")),
+        str(bt.get("transaction_date") or "")[:10],
+        _norm_fp_text(bt.get("narration")),
+        _norm_fp_text(bt.get("reference_no")),
+        _norm_fp_dec(bt.get("debit"), "0.01"),
+        _norm_fp_dec(bt.get("credit"), "0.01"),
+        _norm_fp_dec(bt.get("balance"), "0.01"),
+    )
+
+
+def _assign_fingerprints(rows: List[Dict[str, Any]], base_fn) -> List[Tuple[Dict[str, Any], str]]:
+    """Assign deterministic '<sha256>:<occurrence>' fingerprints so identical intra-file rows stay distinct."""
+    counts: Dict[str, int] = {}
+    out: List[Tuple[Dict[str, Any], str]] = []
+    for row in rows:
+        base = base_fn(row)
+        occ = counts.get(base, 0)
+        counts[base] = occ + 1
+        out.append((row, f"{base}:{occ}"))
+    return out
+
+
 def _make_ledger_sig(
     source_platform: Any,
     transaction_date: Any,
@@ -632,14 +716,17 @@ def persist_parsed_statement(
             ),
         )
 
-    for tx in dedup_txs:
-        conn.execute(
+    inserted_tx_count = 0
+    for tx, tx_fp in _assign_fingerprints(dedup_txs, compute_tx_base_fingerprint):
+        tx_cur = conn.execute(
             """
             INSERT INTO consolidated_transactions (
                 user_id, source_file_id, source_system, asset_class, instrument_name, isin, symbol,
                 folio_no, transaction_type, quantity, unit_price, gross_amount,
-                exchange, external_order_id, execution_date, order_status, market, currency
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                exchange, external_order_id, execution_date, order_status, market, currency,
+                row_fingerprint
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, row_fingerprint) WHERE row_fingerprint IS NOT NULL DO NOTHING
             """,
             (
                 user_id,
@@ -660,17 +747,22 @@ def persist_parsed_statement(
                 tx.get("order_status"),
                 tx.get("market", "IN"),
                 tx.get("currency", "INR"),
+                tx_fp,
             ),
         )
+        if getattr(tx_cur, "rowcount", 1) > 0:
+            inserted_tx_count += 1
 
-    for fl in dedup_ledger:
-        conn.execute(
+    inserted_ledger_count = 0
+    for fl, fl_fp in _assign_fingerprints(dedup_ledger, compute_ledger_base_fingerprint):
+        fl_cur = conn.execute(
             """
             INSERT INTO broker_fund_ledger (
                 user_id, source_file_id, source_platform, transaction_date, settlement_date,
                 segment_type, transaction_type, narration, bill_no, voucher_no,
-                debit, credit, balance
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                debit, credit, balance, row_fingerprint
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, row_fingerprint) WHERE row_fingerprint IS NOT NULL DO NOTHING
             """,
             (
                 user_id,
@@ -686,8 +778,11 @@ def persist_parsed_statement(
                 fl["debit"],
                 fl["credit"],
                 fl["balance"],
+                fl_fp,
             ),
         )
+        if getattr(fl_cur, "rowcount", 1) > 0:
+            inserted_ledger_count += 1
 
     for lot in lots_to_insert:
         conn.execute(
@@ -727,13 +822,16 @@ def persist_parsed_statement(
             ),
         )
 
-    for bt in parsed.bank_transactions:
-        conn.execute(
+    inserted_bank_count = 0
+    for bt, bt_fp in _assign_fingerprints(parsed.bank_transactions, compute_bank_base_fingerprint):
+        bt_cur = conn.execute(
             """
             INSERT INTO bank_transactions (
                 user_id, source_file_id, bank_name, transaction_date, narration,
-                reference_no, debit, credit, balance, category, matched_platform
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                reference_no, debit, credit, balance, category, matched_platform,
+                row_fingerprint
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, row_fingerprint) WHERE row_fingerprint IS NOT NULL DO NOTHING
             """,
             (
                 user_id,
@@ -747,8 +845,11 @@ def persist_parsed_statement(
                 bt["balance"],
                 bt["category"],
                 bt.get("matched_platform"),
+                bt_fp,
             ),
         )
+        if getattr(bt_cur, "rowcount", 1) > 0:
+            inserted_bank_count += 1
 
     if parsed.epf_entries:
         conn.executemany(
@@ -793,10 +894,10 @@ def persist_parsed_statement(
         "status": "imported",
         "statement_type": parsed.statement_type,
         "holdings_count": len(holdings_to_insert),
-        "transactions_count": len(dedup_txs),
-        "fund_ledger_count": len(dedup_ledger),
+        "transactions_count": inserted_tx_count,
+        "fund_ledger_count": inserted_ledger_count,
         "us_lots_count": len(lots_to_insert),
-        "bank_tx_count": len(parsed.bank_transactions),
+        "bank_tx_count": inserted_bank_count,
         "epf_count": len(parsed.epf_entries),
         "holdings_skipped_older_snapshot": bool(skip_reasons),
         "warnings": skip_reasons,

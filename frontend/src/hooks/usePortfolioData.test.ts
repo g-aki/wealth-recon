@@ -69,4 +69,20 @@ describe("usePortfolioData", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.error).toBe("Database unavailable");
   });
+
+  it("sets usersError instead of silently showing onboarding when /api/users fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/users")) {
+        return new Response(JSON.stringify({ detail: "Internal Server Error" }), { status: 500 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const { result } = renderHook(() => usePortfolioData());
+
+    await waitFor(() => expect(result.current.usersLoaded).toBe(true));
+    expect(result.current.users).toHaveLength(0);
+    expect(result.current.usersError).toContain("Unable to reach the backend API");
+  });
 });

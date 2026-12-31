@@ -51,6 +51,7 @@ export default function App() {
     indianCapGains,
     loading,
     error,
+    usersError,
     fetchUsers,
     fetchAll,
   } = usePortfolioData();
@@ -361,7 +362,19 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-7xl px-6 py-6">
-        {usersLoaded && users.length === 0 ? (
+        {usersLoaded && usersError && users.length === 0 ? (
+          <div className="mx-auto max-w-xl rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
+            <div className="font-semibold text-rose-100">Backend Connection Error</div>
+            <p className="mt-1 text-xs text-rose-200/90">{usersError}</p>
+            <button
+              onClick={() => void fetchUsers()}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          </div>
+        ) : usersLoaded && users.length === 0 ? (
           <CreateFirstUserOnboarding
             onUserCreated={async (newUserId) => {
               setActiveUserId(newUserId);

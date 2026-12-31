@@ -55,19 +55,25 @@ export function usePortfolioData() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usersError, setUsersError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
   const fetchUsers = useCallback(async () => {
     try {
+      setUsersError(null);
       const data = await apiGet<{ users?: UserProfile[] }>("/api/users");
       const list: UserProfile[] = data.users ?? [];
       setUsers(list);
       if (list.length > 0 && !list.some((u) => u.id === activeUserId)) {
         setActiveUserId(list[0].id);
       }
-    } catch {
-      // ignore transient user fetch error
+    } catch (err) {
+      setUsersError(
+        err instanceof Error
+          ? `Unable to reach the backend API (${err.message}). Make sure the backend server is running.`
+          : "Unable to reach the backend API. Make sure the backend server is running."
+      );
     } finally {
       setUsersLoaded(true);
     }
@@ -198,6 +204,7 @@ export function usePortfolioData() {
     indianCapGains,
     loading,
     error,
+    usersError,
     fetchUsers,
     fetchAll,
   };

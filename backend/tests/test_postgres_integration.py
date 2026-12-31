@@ -923,6 +923,85 @@ def test_holdings_snapshot_replacement_and_older_snapshot_guard_real_pg(pg_data_
         conn.close()
 
 
+def test_row_fingerprint_unique_dedup_across_overlapping_statements_real_pg(pg_data_dir):
+    from app.parsers.base import ParsedStatement
+
+    conn = db_mod.get_connection()
+    uid = conn.execute(
+        "INSERT INTO users (name, slug, email) VALUES (?, ?, ?)",
+        ("FP Tester", "fp-tester", "fp@example.com"),
+    ).lastrowid
+    conn.commit()
+    try:
+        # Verify 0002_row_fingerprint.sql was applied
+        mig = conn.execute(
+            "SELECT version FROM schema_migrations WHERE version = '0002_row_fingerprint.sql'"
+        ).fetchone()
+        assert mig is not None
+
+        # Two legitimate identical same-day Zerodha orders (no external_order_id) + 1 bank row
+        tx_same = {
+            "source_system": "Zerodha", "asset_class": "Equity", "instrument_name": "SAMPLE CO",
+            "isin": "INE000000077", "symbol": "SMP", "transaction_type": "BUY",
+            "quantity": "10", "unit_price": "100.00", "gross_amount": "1000.00",
+            "execution_date": "2025-07-01", "order_status": "Executed", "market": "IN", "currency": "INR",
+        }
+        bank_row = {
+            "bank_name": "HDFC Bank", "transaction_date": "2025-07-01",
+            "narration": "UPI DEPOSIT", "reference_no": "UTR123",
+            "debit": "1000.00", "credit": "0.00", "balance": "9000.00",
+            "category": "OTHER", "matched_platform": None,
+        }
+        s1 = ParsedStatement(
+            statement_type="zerodha_tradebook",
+            transactions=[dict(tx_same), dict(tx_same)],
+            bank_transactions=[dict(bank_row)],
+        )
+        r1 = ingest_mod.persist_parsed_statement(conn, uid, Path("z1.csv"), "h_fp_1", s1, set(), set())
+        assert r1["transactions_count"] == 2
+        assert r1["bank_tx_count"] == 1
+
+        # Overlapping second file with same 2 identical trades + 1 new trade + same bank row + 1 new bank row
+        tx_new = dict(tx_same, execution_date="2025-07-02")
+        bank_new = dict(bank_row, transaction_date="2025-07-02", reference_no="UTR124", balance="8000.00")
+        s2 = ParsedStatement(
+            statement_type="zerodha_tradebook",
+            transactions=[dict(tx_same), dict(tx_same), tx_new],
+            bank_transactions=[dict(bank_row), bank_new],
+        )
+        r2 = ingest_mod.persist_parsed_statement(conn, uid, Path("z2.csv"), "h_fp_2", s2, set(), set())
+        assert r2["transactions_count"] == 1
+        assert r2["bank_tx_count"] == 1
+
+        tx_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM consolidated_transactions WHERE user_id = ?", (uid,)).fetchone()["cnt"]
+        bt_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM bank_transactions WHERE user_id = ?", (uid,)).fetchone()["cnt"]
+        assert tx_cnt == 3
+        assert bt_cnt == 2
+
+        # Direct duplicate insert with same (user_id, row_fingerprint) is rejected by PostgreSQL UNIQUE index
+        fp_val = conn.execute(
+            "SELECT row_fingerprint FROM bank_transactions WHERE user_id = ? LIMIT 1",
+            (uid,),
+        ).fetchone()["row_fingerprint"]
+        assert fp_val is not None
+        with pytest.raises(Exception):
+            conn.execute(
+                """
+                INSERT INTO bank_transactions (
+                    user_id, source_file_id, bank_name, transaction_date, narration,
+                    debit, credit, balance, category, row_fingerprint
+                ) VALUES (?, (SELECT id FROM source_files WHERE user_id = ? LIMIT 1),
+                          'HDFC Bank', '2025-07-01', 'DUP', 0, 0, 0, 'OTHER', ?)
+                """,
+                (uid, uid, fp_val),
+            )
+        conn.rollback()
+    finally:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        conn.commit()
+        conn.close()
+
+
 def test_dividends_and_tax_simulation_real_pg(pg_data_dir, pg_user):
     client = TestClient(app, base_url="http://127.0.0.1")
     old_acq = date.today() - timedelta(days=900)

@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS consolidated_transactions (
     execution_date     DATE NOT NULL,
     order_status       TEXT NOT NULL DEFAULT 'Executed',
     market             TEXT NOT NULL DEFAULT 'IN',
-    currency           TEXT NOT NULL DEFAULT 'INR'
+    currency           TEXT NOT NULL DEFAULT 'INR',
+    row_fingerprint    TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tx_user_source ON consolidated_transactions(user_id, source_system);
@@ -103,7 +104,8 @@ CREATE TABLE IF NOT EXISTS broker_fund_ledger (
     voucher_no        TEXT,
     debit             NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
     credit            NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
-    balance           NUMERIC(20, 2) NOT NULL DEFAULT 0.00
+    balance           NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
+    row_fingerprint   TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON broker_fund_ledger(user_id, transaction_date);
@@ -170,7 +172,8 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
     credit            NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
     balance           NUMERIC(20, 2) NOT NULL DEFAULT 0.00,
     category          TEXT NOT NULL DEFAULT 'OTHER',
-    matched_platform  TEXT
+    matched_platform  TEXT,
+    row_fingerprint   TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_bank_tx_user_date ON bank_transactions(user_id, transaction_date);
