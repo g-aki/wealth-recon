@@ -1,20 +1,63 @@
 # Wealth Recon
 
-**Wealth Recon** is a local-first personal wealth consolidation and audit platform. It ingests raw statements from Indian brokers, depositories, US brokers, Indian banks, and EPF accounts into PostgreSQL—reconciling every unit, cashflow, and retirement transfer across independent sources.
+**Local-first personal wealth consolidation and audit platform.** Ingest statements from Indian brokers, depositories, US brokers, Indian banks, EPF passbooks, and payslips into PostgreSQL — reconciling holdings, cashflows, taxes, and retirement transfers on `127.0.0.1` with zero cloud uploads.
+
+![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?logo=postgresql&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=0f172a)
+![License](https://img.shields.io/badge/License-MIT-green)
+
+[Quick Start](#quick-start) · [Supported Formats](#supported-platforms--formats) · [Documentation](#documentation) · [Website](https://g-aki.github.io/wealth-recon/)
 
 ---
 
 ## What Wealth Recon Does
 
-- **Unified Wealth Overview (India INR + Foreign Stocks + EPF):** Consolidates Indian investments (`Groww`, `Paytm Money`, `Zerodha`), Foreign equities & ESPP (`Charles Schwab`, `Fidelity`), and **EPF** into a single dashboard with combined Asset/Platform allocation (historical **SBI TT Buy** FX conversion), a scalable **Indian Brokers Hub** (`All Brokers`, `Groww`, `Paytm Money`, `Zerodha`, `CAMS`, `CDSL CAS`), and collapsible paginated tables.
-- **Two-Step Upload & Review Flow:** Stages uploaded statements for **Parse & Review → Inline Edit → Approve or Discard** before writing to PostgreSQL, flags missing tickers (`UNKNOWN_SYMBOL`), and automatically replaces prior US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) on re-upload to prevent double-counting.
-- **Independent Holdings & Capital Gains Audit:** Cross-verifies broker holdings against **CDSL CAS** (Demat + SoA MFs), **CAMS/KFintech** RTA records, and **FIFO** tradebooks—plus FY-wise **Year-Wise Purchases (Buy / Sell / Net)** and **Realized Capital Gains (STCG / LTCG)** across Indian brokers.
-- **3-Way Bank Cashflow Reconciliation:** Matches **HDFC, IDFC FIRST, and SBI** bank transactions against broker fund ledgers, direct UPI MF/IPO orders, dividends, and reversed debits (`SETTLED`).
-- **EPF Consolidation, Interest Audit & Withdrawal Eligibility:** Merges multi-year, multi-employer EPFO passbooks, audits inter-employer PF transfers, validates credited interest per FY against EPFO's monthly opening-balance formula (**Interest Audit**), calculates **Form 31, Form 19, Form 10C, Form 10D**, and **Section 192A tax** eligibility, and masks sensitive identifiers (`uan`, `member_id`) in API responses.
-- **Salary & Payslip Analytics:** Parses multi-employer payslips (with masked PAN, UAN, bank account, and employee IDs), reconciles net pay against bank credits and RSU/ESPP perquisites against US stock lots, and detects payroll anomalies.
-- **Foreign Stocks, Dividends & SBI TT FX:** Tracks Schwab/Fidelity lots & ESPP, computes **Unrealized Capital Gains** (India **2-year** ST/LT rule in USD & INR; US sale/realized-gain parsing is not yet supported), parses **Fidelity NetBenefits Dividend & NRA Withholding Tax PDFs**, and converts cost basis/dividends using historical **SBI TT Buy** card rates.
-- **True Returns & Gap Detection:** Computes **Newton-Raphson XIRR**, dynamic **365-day** (India) ST/LT horizons, and flags missing statement timelines (including a **Bank × Financial Year** coverage matrix) across brokers, banks, and EPF.
-- **Multi-User, Themeable & Export Ready:** Isolated per-user vaults and PostgreSQL records, Light/Dark theme toggle with theme-aware charts (`ChartTooltip`), standardized tabular typography, expandable tables with pagination (`10/25/50/100/250`), checkbox multi-select filters, and CSV export on every table.
+<p align="center">
+  <img src="website/assets/images/dashboard-overview.svg" alt="Wealth Recon Overview Dashboard" width="92%" />
+</p>
+
+| | |
+| --- | --- |
+| **Unified Net Worth**<br/>India brokers (`Groww`, `Paytm Money`, `Zerodha`), US stocks (`Schwab`, `Fidelity`), **EPF**, and manual balance-sheet assets in one INR/USD view. | **Independent Audits**<br/>Cross-verifies holdings against **CDSL CAS** & **CAMS/KFintech** and matches **HDFC / IDFC / SBI** bank rows to ledgers (`SETTLED` reversals included). |
+| **Safe Two-Step Imports**<br/>Preview → inline edit → atomic single-transaction commit with `422` row validation, balance checks, `row_fingerprint` dedup & snapshot guards. | **Tax, FIFO & XIRR**<br/>Shared corporate-action FIFO (`SPLIT`/`BONUS`), dated tax rules (`s.50AA`, 23 Jul 2024 split, `Rule 115`), fund classifier & XIRR with exclusions. |
+| **EPF & Salary Intelligence**<br/>Multi-employer passbooks, **Interest & Transfer Audits**, Form 31/19/10C (**G.S.R. 326(E)**)/10D, payslip-to-bank & RSU/ESPP reconciliation. | **Local-First Privacy**<br/>Runs on `127.0.0.1` with zero telemetry, per-launch `X-Wealth-Recon-Token`, API-boundary masking (with reveal), and isolated **Demo DB mode**. |
+
+<details>
+<summary><b>Explore charts & workflows (Audits, EPF & Salary, Architecture)</b></summary>
+<br/>
+
+![3-Way Audit & Reconciliation](website/assets/images/audit-reconciliation.svg)
+![EPF & Salary Analytics](website/assets/images/epf-salary-analytics.svg)
+![System Architecture](website/assets/images/architecture-diagram.svg)
+
+</details>
+
+<details>
+<summary><b>Technical deep dive (Tax Rules, EPF Rules, Deduplication & FX)</b></summary>
+<br/>
+
+#### Capital-Gains Tax Rules ([`tax_rules.py`](backend/app/tax_rules.py) & [`fund_classifier.py`](backend/app/fund_classifier.py))
+| Asset Category | Holding Threshold | Pre-23 Jul 2024 | From 23 Jul 2024 | Notes |
+| --- | --- | --- | --- | --- |
+| **Listed Equity & Equity MF** | `> 12 months` | ST `15%` / LT `10%` (₹1L exempt) | ST `20%` / LT `12.5%` (₹1.25L exempt) | `s.112A` grandfathering helper (`31 Jan 2018` FMV) |
+| **Debt MF** *(bought ≥ 1 Apr 2023)* | Always STCG | Slab (`s.50AA`) | Slab (`s.50AA`) | Pre-Apr-2023 debt MFs retain legacy LTCG (`> 36m` / `> 24m`) |
+| **Gold ETF / Gold MF** | `> 12m` ETF / `> 24m` MF | `s.50AA` transitional *(to 31 Mar 2025)* | LT `12.5%` *(from 1 Apr 2025)* | Separated from equity in both tax & rebalancing |
+| **Listed Bonds** | `> 12 months` | LT `10%` | LT `12.5%` | Unlisted bonds sold ≥ 23 Jul 2024 are always STCG |
+| **Foreign / US Equity** | `> 24 months` | LT `20%` (no `s.112A`) | LT `12.5%` (no `s.112A`) | **Rule 115** prev. month-end FX date + ESPP FMV helper |
+
+#### EPF & EPS Engine ([`backend/app/epf/`](backend/app/epf/))
+- **EPS Form 10C (June 2024 `G.S.R. 326(E)`):** Month-wise **Table D** completed-months formula (allows `< 6` months service; e.g., 29 months at ₹15,000 → **₹36,000** vs legacy ₹29,850).
+- **EPF Form 31 (reported `G.S.R. 525(E)`):** Standardized 12-month service & 25% minimum balance retention, housing withdrawal cap updated to **`5`**, and leap-day safe age-50/58 pension dates.
+- **Identity & Legacy Repair:** Raw `uan`, `member_id`, and `particulars` stay server-side so transfer matching never double-counts; API responses mask all three. Repair legacy masked DB rows with `python -m app.epf.repair_masked_ids` (`--apply` after dry-run).
+
+#### Shared FIFO, Deduplication, FX Warnings & Security
+- **Shared corporate-action FIFO ([`fifo_engine.py`](backend/app/fifo_engine.py)):** Applies `APPROVED` `SPLIT` (proportional qty/cost, original date) and `BONUS` (NIL cost, `ex_date`) uniformly across Indian/US capital gains and holding horizons.
+- **Import safety & dedup:** Atomic single-transaction commit, typed Pydantic `422` validation, bank/ledger running-balance checks, `SHA-256` file hash + `row_fingerprint` partial unique indexes (`0002_row_fingerprint.sql`), snapshot replacement with older-snapshot guard, and `UNKNOWN_SYMBOL` prompt for RSU CSVs.
+- **FX transparency & local guards:** `FxWarningCollector` + `FxWarningBanner` flag any `DEFAULT_FALLBACK` or `NEAREST_FUTURE` USD/INR rate. Mutating `/api/` calls require `X-Wealth-Recon-Token` (`GET /api/bootstrap`), `TrustedHostMiddleware` enforces `localhost`/`127.0.0.1`, and `X-DB-Mode: demo` isolates synthetic data.
+
+</details>
 
 ---
 
@@ -36,73 +79,26 @@
 
 ## Project Structure
 
+<details>
+<summary><b>View repository layout</b> (full module map in <a href="docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a>)</summary>
+
 ```text
 wealth-recon/
 ├── backend/
-│   ├── app/
-│   │   ├── main.py                  # FastAPI app initialization, CORS & lifespan startup
-│   │   ├── routers/                 # Modular APIRouter modules (users_ingest, portfolio, audit_analytics, us_epf, wealth_planning, salary)
-│   │   ├── db.py                    # PostgreSQL ThreadedConnectionPool, batching & schema init
-│   │   ├── foundation.py            # Canonical instruments & multi-user consolidated rollup
-│   │   ├── privacy.py               # Shared PII masking helpers (PAN, UAN, Member ID, Bank A/C)
-│   │   ├── ingest.py                # Staged preview, SHA-256 idempotent ingestion & US lot replacement
-│   │   ├── compare.py               # MF, Equity FIFO, CDSL CAS, Timeline & Horizon audits
-│   │   ├── analytics.py             # XIRR, Indian/US Capital Gains, 3-Way Bank audit, EPF Transfer & Interest audits
-│   │   ├── income_analytics.py      # Dividend & stock compensation analytics
-│   │   ├── balance_sheet.py         # Personal balance sheet & net worth tracking
-│   │   ├── wealth_history.py        # Historical wealth snapshots & attribution
-│   │   ├── intelligence.py          # Rebalancing, tax simulation, overlap & disclosures
-│   │   ├── planning.py              # Financial planning & goal tracking
-│   │   ├── forecasting.py           # Deterministic wealth forecasting & stress testing
-│   │   ├── corporate_actions.py     # Corporate actions tracking & reconciliation
-│   │   ├── data_quality.py          # Automated data-quality scanner & issue management
-│   │   ├── fx_rates.py              # Binary-search historical SBI TT Buy / TT Sell USD-INR lookup
-│   │   ├── epf/                     # Rule-based EPF/EPS withdrawal, pension & tax eligibility engine
-│   │   ├── salary/                  # Payslip analytics, bank & RSU reconciliation, anomaly insights & exports
-│   │   └── parsers/                 # Isolated BasePlatformParser implementations (brokers, banks, EPF, salary/)
-│   ├── tests/                       # Unit, API & synthetic golden-fixture tests (fixtures/salary/)
-│   ├── schema.sql                   # Consolidated PostgreSQL DDL (tables & indexes)
-│   ├── requirements.txt             # Python runtime dependencies
-│   ├── requirements-dev.txt         # Python test/dev dependencies
-│   └── .env.example                 # Environment template
+│   ├── app/             # FastAPI routers, analytics, FIFO, tax rules, EPF/salary engines & parsers
+│   ├── migrations/      # Versioned SQL migrations (0001_baseline_schema, 0002_row_fingerprint)
+│   ├── tests/           # Unit, API & real-PG integration tests (+ conftest live-DB guard)
+│   └── schema.sql       # PostgreSQL DDL source of truth (25 tables)
 ├── frontend/
-│   ├── public/                      # Static assets (favicon.svg)
-│   ├── src/
-│   │   ├── App.tsx                  # Lazy-loaded route views, user switcher, theme toggle & re-sync controls
-│   │   ├── api/                     # Shared typed REST API client & ApiError handling
-│   │   ├── hooks/                   # Custom React hooks (usePortfolioData, useTheme)
-│   │   ├── pages/                   # Domain pages & decomposed sub-views (audit/, salary/, us_stocks/)
-│   │   ├── components/              # Theme-aware charts, Capital Gains, Yearly Purchases & Upload Review Modal
-│   │   ├── utils/                   # CSV export & formatting helpers
-│   │   └── types.ts                 # Shared TypeScript interfaces
-│   ├── package.json
-│   └── vitest.config.ts
-├── docs/
-│   ├── INSTALLATION.md              # Cross-platform setup, .env & troubleshooting
-│   ├── ARCHITECTURE.md              # System, ER & audit flow diagrams
-│   ├── DATABASE.md                  # PostgreSQL schema & table reference
-│   ├── API.md                       # Complete REST API reference
-│   ├── PARSERS.md                   # Supported formats, normalization & adding parsers
-│   └── LIMITATIONS.md               # Experimental features, calculation & security boundaries
-├── website/                         # Static GitHub Pages documentation site
-├── start.sh                         # Convenience dev script (starts backend :8000 and frontend :5173)
-├── GEMINI.md                        # Local privacy & PII protection rules
-└── LICENSE                          # MIT License
+│   └── src/             # React 18 + TS pages, charts, apiToken/demoMode interceptors & Vitest tests
+├── docs/                # INSTALLATION, ARCHITECTURE, DATABASE, API, PARSERS & LIMITATIONS
+├── website/             # Static GitHub Pages docs & synthetic SVG diagrams
+└── start.sh             # Local launcher (backend :8000 + frontend :5173)
 ```
 
-> **Privacy & Security:** Wealth Recon runs strictly on `127.0.0.1` with zero external telemetry or cloud uploads, and masks PAN, UAN, EPF Member ID, Bank A/C, and Employee IDs via `backend/app/privacy.py`. It does **not** provide built-in user authentication or encryption at rest—rely on OS full-disk encryption and never expose ports `8000`/`5173`/`5432` to untrusted networks.
+</details>
 
-**Tech Stack:** Python 3.9+ (FastAPI, `pdfplumber`, `openpyxl`, `xlrd`, `psycopg2-binary`), PostgreSQL 16+ (25 tables), React 18 + TypeScript + Vite + Tailwind CSS + Recharts.
-
----
-
-## Known Limitations
-
-- **Single-machine local use only:** No built-in login, session auth, or TLS.
-- **Format-specific parsers:** Employer payslips currently target Flipkart, Microsoft India, and VMware India; upstream broker/bank layout changes require parser updates.
-- **No live price/FX feed:** Foreign equity conversions use seeded historical SBI TT Buy rates (`fx_rates.py`).
-
-See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for full details.
+> **Local-first notice:** Runs strictly on `127.0.0.1` with zero telemetry, a per-launch local API token, and API-boundary PII masking. It does not provide multi-user login passwords, TLS, or encryption at rest — see [Known Limitations & Security](docs/LIMITATIONS.md) before use.
 
 ---
 
@@ -140,9 +136,12 @@ Open `http://127.0.0.1:5173`, click **Upload / Users** in the header to create a
 
 ### 5. Running Tests
 ```bash
-# Backend unit & regression tests
+# Backend unit & regression tests (conftest.py blocks accidental connections to wealth_recon_db)
 backend/.venv/bin/pip install -r backend/requirements-dev.txt
 backend/.venv/bin/pytest backend/tests/ -v
+
+# Including real PostgreSQL integration tests against an isolated test DB
+cd backend && TEST_DATABASE_URL="postgresql://localhost/wealth_recon_test" REQUIRE_PG_TESTS=1 .venv/bin/pytest tests/ -q
 
 # Frontend tests & production build check
 cd frontend && npm test && npm run build
@@ -152,13 +151,15 @@ cd frontend && npm test && npm run build
 
 ## Documentation
 
-- [Installation & Setup Guide](docs/INSTALLATION.md)
-- [Architecture & Data Flow](docs/ARCHITECTURE.md)
-- [Database Schema & Tables](docs/DATABASE.md)
-- [REST API Reference](docs/API.md)
-- [Parsers & Supported Formats](docs/PARSERS.md)
-- [Known Limitations](docs/LIMITATIONS.md)
-- [Public Documentation Website](https://g-aki.github.io/wealth-recon/)
+| Doc | What's inside |
+| --- | --- |
+| [INSTALLATION.md](docs/INSTALLATION.md) | Cross-platform setup, `.env` variables, migrations, repair CLI & troubleshooting |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System diagrams, full module layout, ingestion & reconciliation pipelines |
+| [DATABASE.md](docs/DATABASE.md) | PostgreSQL 25-table schema, `row_fingerprint` dedup indexes & PII storage rules |
+| [API.md](docs/API.md) | Complete REST API reference, auth header (`X-Wealth-Recon-Token`) & Demo DB mode |
+| [PARSERS.md](docs/PARSERS.md) | Supported formats, parser warnings, normalization & adding a new parser |
+| [LIMITATIONS.md](docs/LIMITATIONS.md) | Known calculation limits, format gaps & security/deployment boundaries |
+| [Documentation Website](https://g-aki.github.io/wealth-recon/) | Public static GitHub Pages documentation site |
 
 ## License
 

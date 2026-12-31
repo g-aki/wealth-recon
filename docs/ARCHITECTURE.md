@@ -8,7 +8,7 @@ Wealth Recon is a local-first, multi-user portfolio auditing and reconciliation 
 
 ```mermaid
 flowchart TD
-    UI["React + Vite + Tailwind UI<br/>Lazy-Loaded Pages and Typed API Client"] -->|"REST JSON /api/*"| API["FastAPI App (main.py)<br/>lifespan startup and 6 APIRouters"]
+    UI["React + Vite + Tailwind UI<br/>Lazy-Loaded Pages, apiToken & demoMode Interceptors"] -->|"REST JSON /api/* (+ X-Wealth-Recon-Token)"| API["FastAPI App (main.py)<br/>TrustedHost, Local Token & DB-Mode Middleware, 6 APIRouters"]
 
     API -->|"/upload/preview, /upload/commit, /ingest/sync"| ING
 
@@ -26,7 +26,7 @@ flowchart TD
 
     subgraph Engines["Audit, Analytics and Planning Engines"]
         E1["Cross-Source Reconciliation (compare.py)<br/>Groww vs CAMS | Paytm 3-Way | CDSL CAS | Timeline Gaps"]
-        E2["Cashflow, Capital Gains and FX (analytics.py, fx_rates.py)<br/>3-Way Bank Audit | Indian and US FIFO | XIRR | SBI TT"]
+        E2["Cashflow, Capital Gains and FX (fifo_engine.py, tax_rules.py, fund_classifier.py, analytics.py, fx_rates.py)<br/>3-Way Bank Audit | Corporate-Action FIFO | Dated Tax Rules | XIRR Exclusions | SBI TT & Rule 115"]
         E3["EPF and Salary (epf/, salary/)<br/>Form 31, 19, 10C, 10D | Sec 192A | Bank and RSU Recon"]
         E4["Net Worth, Intelligence and Planning<br/>balance_sheet.py | wealth_history.py | intelligence.py | planning.py | forecasting.py"]
     end
@@ -160,9 +160,9 @@ erDiagram
 2. **Parser Resolution (`resolve_parser`):**
    - **Folder Match:** Matches `file_path.parent.name` against each parser's `folder_names` + `supported_extensions`.
    - **Auto-Detect Fallback:** For files uploaded under `Auto/`, inspects filename signatures and falls back to probing parsers supporting the file extension.
-3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows (with sensitive EPF identifiers masked via `app/privacy.py`) and warnings (e.g., missing ticker symbols or superseded lot counts) via `/upload/preview`, and persist edited rows only on `/upload/commit` (or delete staging on discard).
-4. **Idempotent Re-Sync & Snapshot Replacement:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`. Re-uploading an unchanged file is skipped, while updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) automatically supersede prior lots for matching `(source_system, broker_platform, symbol, share_source)` keys without double-counting.
-5. **Database Pooling & Indexing:** `db.py` manages a thread-safe `ThreadedConnectionPool` (with `execute_batch` bulk writes) and applies `backend/schema.sql` idempotently (with `apply_migrations()` ready for future post-launch migrations), while `fx_rates.py` resolves historical SBI TT rates in $O(\log N)$ via `bisect_right`.
+3. **Staged Preview → Edit → Approve/Discard:** Interactive uploads stage files under `data/users/<slug>/_staging/<batch_id>/`, return parsed rows (with sensitive EPF `uan`/`member_id`/embedded `particulars` masked via `app/privacy.py`) and warnings (e.g., missing ticker symbols including RSU CSVs, bank unreadable/ambiguous-date warnings, balance discontinuities, older-snapshot notices, or superseded lot counts) via `/upload/preview`. `/upload/commit` validates rows via typed Pydantic models (`422`), restores raw EPF `member_id`/`uan`/`particulars` server-side, copies approved files and persists everything inside one atomic transaction (preserving `_staging/<batch_id>/` on any failure).
+4. **Idempotent Re-Sync & Snapshot Replacement:** Each file's `SHA-256` hash is stored per `user_id` in `source_files`, and `0002_row_fingerprint.sql` adds nullable `row_fingerprint` partial unique indexes across `consolidated_transactions`, `broker_fund_ledger`, and `bank_transactions` so overlapping imports are deduplicated at the database level. Updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) and Indian holdings snapshots (`cdsl_cas`, `cams_pdf_cas`, `cams_xls_holdings`) replace prior matching snapshots without letting older snapshots overwrite newer ones; sold US symbols are dropped when quantity hits zero (or via `replace_account: true`).
+5. **Database Pooling, Demo Mode & Migrations:** `db.py` manages a thread-safe `ThreadedConnectionPool` (with `execute_batch` bulk writes), supports isolated `X-DB-Mode: demo` routing when `DEMO_DB_ENABLED=1`, and applies `backend/schema.sql` followed by `apply_migrations()` (`0001_baseline_schema.sql`, `0002_row_fingerprint.sql`). `fx_rates.py` resolves historical SBI TT rates (including Rule 115 month-end dates) in $O(\log N)$ via `bisect_right` and collects `DEFAULT_FALLBACK` / `NEAREST_FUTURE` warnings via `FxWarningCollector`.
 
 ---
 

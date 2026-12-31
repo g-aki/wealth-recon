@@ -27,17 +27,18 @@ Wealth Recon uses isolated `BasePlatformParser` implementations in [backend/app/
    - Falls back to `_auto_detect_platform(file_path)` filename heuristics (for `Auto/` uploads), then probes registered parsers supporting the file extension (`detect_actual_parser`).
 2. **Two-Step Staged Ingestion (`routers/users_ingest.py`):**
    - `POST /api/users/{user_id}/upload/preview` writes files to `data/users/<slug>/_staging/<batch_id>/` and returns parsed `ParsedStatement` rows with masked PII.
-   - `POST /api/users/{user_id}/upload/commit` moves approved files to `data/users/<slug>/<platform>/`, inserts records into PostgreSQL, and removes `_staging/<batch_id>/`.
-   - `DELETE /api/users/{user_id}/upload/preview/{batch_id}` or any parse error deletes staged files immediately.
+   - `POST /api/users/{user_id}/upload/commit` validates typed Pydantic row models (`422`), restores raw EPF `member_id`/`uan`/`particulars` from the staged file, copies approved files to `data/users/<slug>/<platform>/`, inserts records inside a single atomic DB transaction (rolling back copied files and preserving `_staging/<batch_id>/` on any error), and removes `_staging/<batch_id>/` only after commit succeeds.
+   - `DELETE /api/users/{user_id}/upload/preview/{batch_id}` explicitly discards staged files without importing.
 
 ---
 
 ## 3. Data Normalization & Validation
 
-- **Unified Output:** All parsers return a `ParsedStatement` dataclass (`statement_type`, `holdings`, `transactions`, `fund_ledger`, `us_lots`, `bank_transactions`, `epf_entries`, `period_start`, `period_end`).
-- **PII Masking:** `backend/app/privacy.py` (`mask_pan`, `mask_identifier`, `mask_epf_entries_for_output`) masks PAN, UAN, EPF Member ID, Bank A/C, and Employee IDs before preview or analytics responses are returned.
-- **Ticker Validation:** Missing equity symbols are flagged as `UNKNOWN_SYMBOL` and must be resolved in the UI before `/upload/commit` succeeds.
-- **Deduplication:** `source_files` enforces `UNIQUE (user_id, file_hash)` (SHA-256). Updated US lot snapshots (`us_schwab_lots`, `us_espp_purchases`, `us_rsu_lots`) supersede prior lots for matching keys to prevent double-counting.
+- **Unified Output:** All parsers return a `ParsedStatement` dataclass (`statement_type`, `holdings`, `transactions`, `fund_ledger`, `us_lots`, `bank_transactions`, `epf_entries`, `period_start`, `period_end`, `warnings`).
+- **Parser Warnings:** Bank parsers report unreadable amounts and ambiguous/mixed `DD/MM` vs `MM/DD` dates in `warnings`, and preview runs `verify_running_balance()` across bank statements and broker fund ledgers. CAMS `.xls` recognizes `Systematic Investment`, `Switch-In`/`Switch-Out`, `Dividend/IDCW Reinvest`, `Additional Purchase`, and `SWP`, treating cancellations/reversals before `amount < 0` so reversed purchases are never classified as `SELL`.
+- **PII Masking:** `backend/app/privacy.py` (`mask_pan`, `mask_identifier`, `mask_epf_particulars`, `mask_epf_entries_for_output`, `mask_balance_sheet_item_for_output`) masks PAN, UAN, EPF Member ID, embedded EPF `particulars` IDs, Bank A/C, Employee IDs, and balance-sheet `account_or_policy_no` strictly at the API boundary.
+- **Ticker Validation:** Missing equity symbols are flagged as `UNKNOWN_SYMBOL` and must be resolved in the UI before `/upload/commit` succeeds. `UsRsuLotParser` always returns `UNKNOWN_SYMBOL` with a confirmation warning instead of guessing from filename stems.
+- **Deduplication:** `source_files` enforces `UNIQUE (user_id, file_hash)` (SHA-256), and `0002_row_fingerprint.sql` enforces partial `UNIQUE (user_id, row_fingerprint)` across transactions, fund ledger, and bank tables. Updated US lot snapshots and Indian holdings snapshots (`cdsl_cas`, `cams_pdf_cas`, `cams_xls_holdings`) replace prior matching snapshots without overwriting newer snapshots with older ones.
 
 ---
 

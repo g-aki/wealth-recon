@@ -12,8 +12,8 @@
 2. **Idempotent SHA-256 Ingestion:** `source_files` enforces `UNIQUE (user_id, file_hash)`. Re-syncing or re-uploading an unchanged file is skipped automatically; deleting a `source_files` row cascades to its imported rows (`ON DELETE CASCADE`, except `salary_records.source_file_id` which uses `ON DELETE SET NULL`).
 3. **Exact Monetary Precision:** Quantities use `NUMERIC(20, 6)` and monetary amounts use `NUMERIC(20, 2)` (with `NUMERIC(10, 4)` for FX rates and percentages) to avoid floating-point rounding drift.
 4. **Connection Pooling & Batching:** `db.py` manages a thread-safe `psycopg2.pool.ThreadedConnectionPool` (up to 32 concurrent connections guarded by a `BoundedSemaphore`) with `execute_batch` (`PgConnection.executemany`) for bulk ingestion.
-5. **Schema Initialization & Future Migrations:** `init_db()` applies [schema.sql](../backend/schema.sql) idempotently (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`). `apply_migrations()` tracks any future post-launch `.sql` files in `schema_migrations` when `backend/migrations/` is populated.
-6. **PII Protection:** `salary_records` stores only masked identifiers (`pan_masked`, `uan_masked`, `pf_number_masked`, `bank_account_masked`, `employee_id_masked`) and omits `employee_name`. `epf_passbook_entries` masks `uan` on ingestion and masks `member_id` at the API boundary.
+5. **Schema Initialization & Migrations:** `init_db()` applies [schema.sql](../backend/schema.sql) idempotently (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`) and then runs `apply_migrations()` for all versioned `.sql` files in `backend/migrations/` (`0001_baseline_schema.sql`, `0002_row_fingerprint.sql`), recording applied filenames in `schema_migrations`.
+6. **PII Protection:** `salary_records` stores only masked identifiers (`pan_masked`, `uan_masked`, `pf_number_masked`, `bank_account_masked`, `employee_id_masked`) and omits `employee_name`. `epf_passbook_entries` stores raw `uan`, `member_id`, and `particulars` server-side so transfer matching and eligibility deduplication stay exact, and masks all three strictly at the API boundary via `app/privacy.py`. Legacy DBs with masked EPF rows can be repaired locally via `python -m app.epf.repair_masked_ids` (dry-run by default; `--apply` to commit). Balance-sheet `account_or_policy_no` is similarly stored raw and masked on every list/summary/create/update response (with explicit `POST .../reveal`).
 
 ---
 
@@ -47,7 +47,7 @@ Tracks every imported statement file per user for SHA-256 deduplication and audi
 | `period_end` | `DATE` | Nullable | Statement coverage end date |
 
 ### `schema_migrations`
-Created automatically by `apply_migrations()` to track any future post-launch `.sql` migrations.
+Created and updated automatically by `apply_migrations()` to track versioned `.sql` migrations (`0001_baseline_schema.sql`, `0002_row_fingerprint.sql`, etc.).
 
 | Column | Type | Constraints / Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -106,6 +106,7 @@ Normalized buy, sell, dividend, and withholding tax events across Indian and US 
 | `execution_date` | `DATE` | `NOT NULL` | Trade/payout date |
 | `order_status` | `TEXT` | `NOT NULL DEFAULT 'Executed'` | Execution status |
 | `market` / `currency` | `TEXT` | `DEFAULT 'IN'` / `DEFAULT 'INR'` | Market & currency |
+| `row_fingerprint` | `TEXT` | Nullable | SHA-256 occurrence fingerprint (`uq_tx_user_fingerprint` partial unique index from `0002_row_fingerprint.sql`) |
 
 ### `broker_fund_ledger`
 Broker cash ledger entries (`Groww`, `Paytm Money`) for deposits, withdrawals, settlements, and idle cash.
@@ -120,6 +121,7 @@ Broker cash ledger entries (`Groww`, `Paytm Money`) for deposits, withdrawals, s
 | `segment_type` / `transaction_type` | `TEXT` | Nullable | Segment & entry type |
 | `narration` / `bill_no` / `voucher_no` | `TEXT` | Nullable | Ledger narration & references |
 | `debit` / `credit` / `balance` | `NUMERIC(20, 2)` | `NOT NULL DEFAULT 0.00` | Amounts & running balance |
+| `row_fingerprint` | `TEXT` | Nullable | SHA-256 occurrence fingerprint (`uq_ledger_user_fingerprint` partial unique index from `0002_row_fingerprint.sql`) |
 
 ---
 
@@ -176,6 +178,7 @@ Normalized bank statement rows (`HDFC`, `IDFC FIRST`, `SBI`) for 3-way cashflow 
 | `debit` / `credit` / `balance` | `NUMERIC(20, 2)` | `NOT NULL DEFAULT 0.00` | Amounts & balance |
 | `category` | `TEXT` | `NOT NULL DEFAULT 'OTHER'` | Auto-classified category |
 | `matched_platform` | `TEXT` | Nullable | Matched broker/source |
+| `row_fingerprint` | `TEXT` | Nullable | SHA-256 occurrence fingerprint (`uq_bank_user_fingerprint` partial unique index from `0002_row_fingerprint.sql`) |
 
 ### `epf_passbook_entries`
 Multi-employer EPFO passbook ledger entries.
@@ -185,12 +188,12 @@ Multi-employer EPFO passbook ledger entries.
 | `id` | `BIGSERIAL` | `PRIMARY KEY` | Entry ID |
 | `user_id` | `BIGINT` | `NOT NULL FK -> users(id) ON DELETE CASCADE` | Owning user |
 | `source_file_id` | `BIGINT` | `NOT NULL FK -> source_files(id) ON DELETE CASCADE` | Source file |
-| `uan` | `TEXT` | Nullable | Masked UAN (`XXXXXXXX1234`) |
-| `member_id` | `TEXT` | `NOT NULL` | EPF Member ID (masked at API boundary) |
+| `uan` | `TEXT` | Nullable | Raw UAN stored locally for reconciliation; masked (`XXXXXXXX1234`) at API boundary |
+| `member_id` | `TEXT` | `NOT NULL` | Raw EPF Member ID stored locally; masked at API boundary |
 | `company_name` / `financial_year` | `TEXT` | `NOT NULL` | Employer & FY (`FY YYYY-YY`) |
 | `wage_month` | `TEXT` | Nullable | Wage month |
 | `transaction_date` | `DATE` | `NOT NULL` | Entry date |
-| `particulars` / `tx_type` | `TEXT` | `NOT NULL` | `CONTRIBUTION`, `INTEREST`, `TRANSFER_IN`, `TRANSFER_OUT`, `WITHDRAWAL` |
+| `particulars` / `tx_type` | `TEXT` | `NOT NULL` | Raw passbook text (embedded member IDs/UANs masked at API boundary) & type (`CONTRIBUTION`, `INTEREST`, `TRANSFER_IN`, `TRANSFER_OUT`, `WITHDRAWAL`) |
 | `ee_deposit` / `er_deposit` / `eps_contribution` | `NUMERIC(20, 2)` | `NOT NULL DEFAULT 0.00` | Deposits |
 | `ee_withdrawal` / `er_withdrawal` | `NUMERIC(20, 2)` | `NOT NULL DEFAULT 0.00` | Withdrawals / transfers out |
 | `ee_balance` / `er_balance` / `pension_balance` | `NUMERIC(20, 2)` | `NOT NULL DEFAULT 0.00` | Running balances |
@@ -236,7 +239,7 @@ Multi-employer EPFO passbook ledger entries.
 
 ## 9. Performance Indexes (`schema.sql`)
 
-- **Core & Portfolio:** `idx_source_files_user`, `idx_holdings_user_source`, `idx_holdings_user_asset`, `idx_tx_user_source`, `idx_tx_user_asset`, `idx_tx_user_date`, `idx_ledger_user_date`, `idx_us_lots_user_symbol`, `idx_us_lots_user_sf_src_sym`, `idx_fx_rates_currency_date`.
-- **Banking & EPF:** `idx_bank_tx_user_date`, `idx_epf_user`, `idx_epf_user_member_date`.
+- **Core & Portfolio:** `idx_source_files_user`, `idx_holdings_user_source`, `idx_holdings_user_asset`, `idx_tx_user_source`, `idx_tx_user_asset`, `idx_tx_user_date`, `uq_tx_user_fingerprint` (partial unique from `0002`), `idx_ledger_user_date`, `uq_ledger_user_fingerprint` (partial unique from `0002`), `idx_us_lots_user_symbol`, `idx_us_lots_user_sf_src_sym`, `idx_fx_rates_currency_date`.
+- **Banking & EPF:** `idx_bank_tx_user_date`, `uq_bank_user_fingerprint` (partial unique from `0002`), `idx_epf_user`, `idx_epf_user_member_date`.
 - **Foundation & Data Integrity:** `idx_instrument_master_isin`, `idx_instrument_master_symbol_market`, `idx_historical_prices_inst_date`, `idx_portfolio_snapshots_user_date`, `idx_calc_audit_user_type`, `idx_corp_actions_user_date`, `idx_corp_actions_isin_sym`, `idx_dq_issues_user_status`.
 - **Balance Sheet, Intelligence, Planning & Salary:** `idx_bs_items_user_cat`, `idx_bs_items_maturity`, `idx_fund_disclosures_user_fund`, `idx_goals_user_date`, `idx_alerts_user_status`, `idx_salary_records_user_period`, `idx_salary_records_employer`, `idx_salary_records_user_sf`, `idx_salary_components_record`, `idx_salary_components_user_cat`.
