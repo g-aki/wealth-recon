@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.analytics import get_epf_summary, get_us_realized_capital_gains
+from app.analytics import get_epf_summary, get_us_realized_capital_gains, load_epf_entries
 from app.db import get_connection
 from app.epf.epf_eligibility_engine import evaluate_epf_eligibility
 from app.fx_rates import get_fx_resolver, list_fx_rates, upsert_fx_rates
@@ -370,10 +370,10 @@ class EpfEligibilityRequest(BaseModel):
 
 @router.post("/api/epf/eligibility")
 def epf_eligibility(req: EpfEligibilityRequest):
-    summary = get_epf_summary(user_id=req.user_id)
+    entries = load_epf_entries(user_id=req.user_id)
     calc_dt = date.fromisoformat(req.calculation_date) if req.calculation_date else date.today()
     return evaluate_epf_eligibility(
-        entries=summary.get("entries", []),
+        entries=entries,
         as_of_date=calc_dt,
         member_declarations=req.declarations,
     )
@@ -381,10 +381,10 @@ def epf_eligibility(req: EpfEligibilityRequest):
 
 @router.get("/api/epf/eligibility")
 def epf_eligibility_get(user_id: int = Query(default=1), calculation_date: Optional[str] = Query(default=None)):
-    summary = get_epf_summary(user_id=user_id)
+    entries = load_epf_entries(user_id=user_id)
     calc_dt = date.fromisoformat(calculation_date) if calculation_date else date.today()
     return evaluate_epf_eligibility(
-        entries=summary.get("entries", []),
+        entries=entries,
         as_of_date=calc_dt,
         member_declarations={},
     )

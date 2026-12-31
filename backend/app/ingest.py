@@ -865,7 +865,7 @@ def persist_parsed_statement(
                 (
                     user_id,
                     source_file_id,
-                    mask_identifier(epf.get("uan")),
+                    epf.get("uan"),
                     epf["member_id"],
                     epf["company_name"],
                     epf["financial_year"],
@@ -1012,6 +1012,98 @@ def verify_running_balance(
             **chosen,
         })
     return checks
+
+
+def restore_raw_epf_identifiers(
+    submitted_entries: List[Dict[str, Any]],
+    raw_entries: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Restore server-parsed raw member_id and uan onto submitted EPF rows.
+
+    Upload preview masks member_id and uan before sending rows to the browser, so
+    commit must never persist browser-echoed masked identifiers into PostgreSQL.
+    Non-identifier edits made during review (company_name, wage_month, amounts, etc.)
+    are preserved.
+    """
+    if not submitted_entries or not raw_entries:
+        return submitted_entries
+
+    def _norm_amt(val: Any) -> str:
+        try:
+            return str(Decimal(str(val if val not in (None, "") else "0")).quantize(Decimal("0.01")))
+        except (InvalidOperation, ValueError):
+            return str(val or "0").strip()
+
+    def _entry_key(e: Dict[str, Any]) -> Tuple[str, str, str, str, str, str]:
+        return (
+            str(e.get("financial_year") or ""),
+            str(e.get("wage_month") or ""),
+            str(e.get("transaction_date") or "")[:10],
+            str(e.get("tx_type") or ""),
+            _norm_amt(e.get("ee_deposit")),
+            _norm_amt(e.get("er_deposit")),
+        )
+
+    def _matches_raw_id(submitted_val: Any, raw_val: Any) -> bool:
+        sub_s = str(submitted_val or "").strip()
+        raw_s = str(raw_val or "").strip()
+        if not sub_s or not raw_s:
+            return True
+        return sub_s == raw_s or sub_s == (mask_identifier(raw_s) or "")
+
+    def _unique_mask_map(field: str) -> Dict[str, str]:
+        buckets: Dict[str, set[str]] = {}
+        for r in raw_entries:
+            val = r.get(field)
+            if not val:
+                continue
+            val_s = str(val).strip()
+            m_val = mask_identifier(val_s)
+            if m_val:
+                buckets.setdefault(m_val, set()).add(val_s)
+        return {m: next(iter(vals)) for m, vals in buckets.items() if len(vals) == 1}
+
+    if len(submitted_entries) == len(raw_entries) and all(
+        _matches_raw_id(sub.get("member_id"), raw.get("member_id"))
+        and _matches_raw_id(sub.get("uan"), raw.get("uan"))
+        for sub, raw in zip(submitted_entries, raw_entries)
+    ):
+        restored: List[Dict[str, Any]] = []
+        for sub, raw in zip(submitted_entries, raw_entries):
+            item = dict(sub)
+            raw_mid = raw.get("member_id")
+            if raw_mid:
+                item["member_id"] = str(raw_mid)
+            if "uan" in raw:
+                item["uan"] = raw.get("uan")
+            restored.append(item)
+        return restored
+
+    raw_by_key: Dict[Tuple[str, str, str, str, str, str], List[Dict[str, Any]]] = {}
+    for r in raw_entries:
+        raw_by_key.setdefault(_entry_key(r), []).append(r)
+    mid_by_mask = _unique_mask_map("member_id")
+    uan_by_mask = _unique_mask_map("uan")
+
+    restored = []
+    for sub in submitted_entries:
+        item = dict(sub)
+        matches = raw_by_key.get(_entry_key(item), [])
+        matched_raw = matches.pop(0) if matches else None
+        if matched_raw is not None:
+            if matched_raw.get("member_id"):
+                item["member_id"] = str(matched_raw["member_id"])
+            if "uan" in matched_raw:
+                item["uan"] = matched_raw.get("uan")
+        else:
+            sub_mid = str(item.get("member_id") or "")
+            if sub_mid in mid_by_mask:
+                item["member_id"] = mid_by_mask[sub_mid]
+            sub_uan = str(item.get("uan") or "")
+            if sub_uan in uan_by_mask:
+                item["uan"] = uan_by_mask[sub_uan]
+        restored.append(item)
+    return restored
 
 
 def preview_staged_file(

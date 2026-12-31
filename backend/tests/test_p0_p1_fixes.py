@@ -119,3 +119,110 @@ def test_paytm_demat_cost_basis_keeps_distinct_same_day_ats_trades():
     assert invested == "1600.00"
     assert avg_buy == "106.6667"
     assert pnl == "400.00"
+
+
+def test_restore_raw_epf_identifiers_and_service_masking():
+    from app.epf.epf_service_calculator import calculate_service_history
+    from app.ingest import restore_raw_epf_identifiers
+
+    raw = [
+        {
+            "uan": "100000000001",
+            "member_id": "APHYD00000000000000001",
+            "company_name": "Alpha Corp",
+            "financial_year": "FY 2023-24",
+            "wage_month": "Apr-2023",
+            "transaction_date": "2023-05-15",
+            "tx_type": "CONTRIBUTION",
+            "ee_deposit": "15000.00",
+            "er_deposit": "15000.00",
+        },
+        {
+            "uan": "100000000001",
+            "member_id": "APHYD00000000000000002",
+            "company_name": "Beta Corp",
+            "financial_year": "FY 2024-25",
+            "wage_month": "May-2024",
+            "transaction_date": "2024-06-15",
+            "tx_type": "CONTRIBUTION",
+            "ee_deposit": "18000.00",
+            "er_deposit": "18000.00",
+        },
+    ]
+
+    # Case 1: Same length — browser echoed masked IDs and edited company_name
+    submitted_same = [
+        {**r, "uan": "XXXXXXXX0001", "member_id": mask_identifier(r["member_id"])}
+        for r in raw
+    ]
+    submitted_same[0]["company_name"] = "Alpha Corp Renamed"
+    restored = restore_raw_epf_identifiers(submitted_same, raw)
+    assert restored[0]["member_id"] == "APHYD00000000000000001"
+    assert restored[0]["uan"] == "100000000001"
+    assert restored[0]["company_name"] == "Alpha Corp Renamed"
+    assert restored[1]["member_id"] == "APHYD00000000000000002"
+
+    # Case 2: Row deleted — remaining row with edited amount still restores via unique mask map
+    submitted_deleted = [
+        {
+            **raw[1],
+            "uan": "XXXXXXXX0001",
+            "member_id": mask_identifier(raw[1]["member_id"]),
+            "ee_deposit": "18500.00",
+        }
+    ]
+    restored_del = restore_raw_epf_identifiers(submitted_deleted, raw)
+    assert len(restored_del) == 1
+    assert restored_del[0]["member_id"] == "APHYD00000000000000002"
+    assert restored_del[0]["uan"] == "100000000001"
+    assert restored_del[0]["ee_deposit"] == "18500.00"
+
+    # Case 3: Ambiguous last-4 digits + Decimal vs string formatting + row deleted
+    ambig_raw = [
+        {**raw[0], "member_id": "APHYD00000000000000001", "ee_deposit": Decimal("15000.00"), "er_deposit": Decimal("15000.00")},
+        {**raw[1], "member_id": "KABNG00000000000000001", "ee_deposit": Decimal("18000.00"), "er_deposit": Decimal("18000.00")},
+    ]
+    ambig_sub_deleted = [
+        {**raw[1], "member_id": mask_identifier("KABNG00000000000000001"), "uan": "XXXXXXXX0001", "ee_deposit": "18000", "er_deposit": "18000.0"},
+    ]
+    restored_ambig = restore_raw_epf_identifiers(ambig_sub_deleted, ambig_raw)
+    assert restored_ambig[0]["member_id"] == "KABNG00000000000000001"
+
+    # Case 4: Same length but reordered rows with different member_ids must NOT swap IDs
+    reordered_sub = [
+        {**raw[1], "member_id": mask_identifier(raw[1]["member_id"]), "uan": "XXXXXXXX0001", "ee_deposit": "18000", "er_deposit": "18000"},
+        {**raw[0], "member_id": mask_identifier(raw[0]["member_id"]), "uan": "XXXXXXXX0001", "ee_deposit": "15000", "er_deposit": "15000"},
+    ]
+    restored_reordered = restore_raw_epf_identifiers(reordered_sub, raw)
+    assert restored_reordered[0]["member_id"] == "APHYD00000000000000002"
+    assert restored_reordered[1]["member_id"] == "APHYD00000000000000001"
+
+    # Service calculator must mask member_id inside missing_information and warnings
+    res_missing = calculate_service_history(
+        [
+            {
+                "member_id": "APHYD00000000000000099",
+                "company_name": "Gamma Corp",
+                "transaction_date": None,
+                "tx_type": "INTEREST",
+            }
+        ],
+        as_of_date=date(2026, 12, 1),
+    )
+    assert all("APHYD00000000000000099" not in msg for msg in res_missing.missing_information)
+    assert any("XXXXXXXXXXXXXXXXXX0099" in msg for msg in res_missing.missing_information)
+
+    res_warn = calculate_service_history(
+        [
+            {
+                "member_id": "APHYD00000000000000088",
+                "company_name": "Delta Corp",
+                "transaction_date": "2023-04-01",
+                "tx_type": "CONTRIBUTION",
+                "ee_deposit": 1800,
+            }
+        ],
+        as_of_date=date(2026, 12, 1),
+    )
+    assert all("APHYD00000000000000088" not in msg for msg in res_warn.warnings)
+    assert any("XXXXXXXXXXXXXXXXXX0088" in msg for msg in res_warn.warnings)

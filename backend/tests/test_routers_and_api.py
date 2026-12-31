@@ -136,7 +136,7 @@ def test_epf_eligibility_masks_member_ids_in_api_response():
     }
 
     client = TestClient(app, base_url="http://127.0.0.1")
-    with patch("app.routers.us_epf.get_epf_summary", return_value=synthetic_summary):
+    with patch("app.routers.us_epf.load_epf_entries", return_value=synthetic_summary["entries"]):
         res = client.get("/api/epf/eligibility?user_id=1&calculation_date=2026-12-01")
     assert res.status_code == 200
     data = res.json()
@@ -145,6 +145,14 @@ def test_epf_eligibility_masks_member_ids_in_api_response():
     assert timeline[0]["member_id"] == "XXXXXXXXXXXXXXXXXX0001"
     assert timeline[0]["transferred_to_member_id"] == "XXXXXXXXXXXXXXXXXX0002"
     assert timeline[1]["member_id"] == "XXXXXXXXXXXXXXXXXX0002"
+    # Raw old member_id matched transfer particulars so balance is NOT double-counted (15k+15k=30k, not 60k)
+    assert data["balances"]["total_epf_balance"] == 30000.0
+    # Verify POST endpoint also uses raw entries and masks response
+    with patch("app.routers.us_epf.load_epf_entries", return_value=synthetic_summary["entries"]):
+        res_post = client.post("/api/epf/eligibility", json={"user_id": 1, "calculation_date": "2026-12-01"})
+    assert res_post.status_code == 200
+    assert res_post.json()["balances"]["total_epf_balance"] == 30000.0
+    assert res_post.json()["service_summary"]["timeline"][0]["member_id"] == "XXXXXXXXXXXXXXXXXX0001"
 
 
 class _FakeRawCursor:

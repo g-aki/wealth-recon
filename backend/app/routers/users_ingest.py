@@ -19,11 +19,13 @@ from app.ingest import (
     DATA_DIR,
     _US_LOT_SNAPSHOT_TYPES,
     _load_existing_dedup_sets,
+    _parse_any_file,
     _sha256,
     ingest_directory,
     persist_parsed_statement,
     preview_staged_file,
     reconcile_paytm_demat_cost_basis,
+    restore_raw_epf_identifiers,
 )
 from app.parsers.base import ParsedStatement, detect_actual_parser, resolve_parser
 from app.parsers.us_stocks_parser import _aggregate_lots_to_holdings, _lots_to_transactions
@@ -719,6 +721,9 @@ def commit_user_statements(user_id: int, req: UploadCommitRequest):
             us_lots = [lot.model_dump() for lot in af.us_lots]
             bank_transactions = [bt.model_dump() for bt in af.bank_transactions]
             epf_entries = [epf.model_dump() for epf in af.epf_entries]
+            if epf_entries:
+                raw_parsed = _parse_any_file(staged_path)
+                epf_entries = restore_raw_epf_identifiers(epf_entries, raw_parsed.epf_entries)
             if af.statement_type in _US_LOT_SNAPSHOT_TYPES and us_lots:
                 active_us_lots = [lot for lot in us_lots if Decimal(str(lot.get("quantity") or 0)) > 0]
                 holdings = _aggregate_lots_to_holdings(active_us_lots)

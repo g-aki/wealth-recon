@@ -1122,3 +1122,106 @@ def test_dividends_and_tax_simulation_real_pg(pg_data_dir, pg_user):
     assert tax_summary["estimated_tax_on_us_gains_inr"] == pytest.approx(
         round(tax_summary["us_lt_unrealized_gain_inr"] * 0.125, 2), abs=0.05
     )
+
+
+def test_epf_preview_commit_keeps_raw_ids_and_eligibility_dedup_real_pg(pg_data_dir, pg_user):
+    """Upload preview returns masked EPF IDs; commit must restore raw IDs from staged file so
+    transfer matching and eligibility double-count protection work on real PostgreSQL."""
+    client = TestClient(app, base_url="http://127.0.0.1")
+    old_mid = "APHYD00000000000000101"
+    new_mid = "APHYD00000000000000202"
+    raw_uan = "100000009999"
+
+    # Old employer passbook intentionally omits TRANSFER_OUT; new passbook has TRANSFER_IN referencing raw old_mid
+    epf_csv = (
+        "UAN,Member ID,Company,FY,Wage Month,Date,Particulars,EE_Deposit,ER_Deposit,Pension,EE Withdrawal,ER Withdrawal\n"
+        f"{raw_uan},{old_mid},Synth Corp A,FY 2023-24,Apr-2023,15/05/2023,Cont. For Due-Month 052023,15000,15000,1250,0,0\n"
+        f"{raw_uan},{new_mid},Synth Corp B,FY 2024-25,May-2024,15/06/2024,TRANSFER IN (Old Member Id- :{old_mid} ),15000,15000,0,0,0\n"
+        f"{raw_uan},{new_mid},Synth Corp B,FY 2024-25,Jun-2024,15/07/2024,Cont. For Due-Month 072024,5000,5000,1250,0,0\n"
+    )
+
+    prev = client.post(
+        f"/api/users/{pg_user}/upload/preview",
+        data={"platform": "EPF"},
+        files=[("files", ("epf_passbook.csv", epf_csv.encode("utf-8"), "text/csv"))],
+    )
+    assert prev.status_code == 200, prev.text
+    p_data = prev.json()
+    batch_id = p_data["batch_id"]
+    p_file = p_data["files"][0]
+    assert p_file["statement_type"] == "epf_passbook"
+    assert len(p_file["epf_entries"]) == 3
+
+    # Preview MUST mask member_id and uan
+    assert p_file["epf_entries"][0]["member_id"] == "XXXXXXXXXXXXXXXXXX0101"
+    assert p_file["epf_entries"][0]["uan"] == "XXXXXXXX9999"
+    assert p_file["epf_entries"][1]["member_id"] == "XXXXXXXXXXXXXXXXXX0202"
+
+    # Echo masked preview rows back to commit (with a non-PII edit to verify edits survive)
+    edited_entries = [dict(e) for e in p_file["epf_entries"]]
+    edited_entries[0]["company_name"] = "Synth Corp A Edited"
+
+    commit_res = client.post(
+        f"/api/users/{pg_user}/upload/commit",
+        json={
+            "batch_id": batch_id,
+            "platform": "EPF",
+            "approved_files": [
+                {
+                    "filename": p_file["filename"],
+                    "statement_type": p_file["statement_type"],
+                    "period_start": p_file.get("period_start"),
+                    "period_end": p_file.get("period_end"),
+                    "epf_entries": edited_entries,
+                }
+            ],
+        },
+    )
+    assert commit_res.status_code == 200, commit_res.text
+    assert commit_res.json()["imported_files"] == 1
+
+    # Verify raw unmasked IDs were persisted in Postgres while user edit was kept
+    conn = db_mod.get_connection()
+    try:
+        db_rows = conn.execute(
+            "SELECT member_id, uan, company_name FROM epf_passbook_entries WHERE user_id = ? ORDER BY transaction_date ASC, id ASC",
+            (pg_user,),
+        ).fetchall()
+        assert len(db_rows) == 3
+        assert db_rows[0]["member_id"] == old_mid
+        assert db_rows[0]["uan"] == raw_uan
+        assert db_rows[0]["company_name"] == "Synth Corp A Edited"
+        assert db_rows[1]["member_id"] == new_mid
+        assert db_rows[1]["uan"] == raw_uan
+    finally:
+        conn.close()
+
+    # Summary endpoint masks identifiers
+    sum_res = client.get(f"/api/epf/summary?user_id={pg_user}")
+    assert sum_res.status_code == 200
+    s_data = sum_res.json()
+    assert all(c["member_id"].startswith("XXXX") for c in s_data["by_company"])
+    assert all(c["uan"] == "XXXXXXXX9999" for c in s_data["by_company"])
+    assert all(e["member_id"].startswith("XXXX") for e in s_data["entries"])
+    assert all(e["uan"] == "XXXXXXXX9999" for e in s_data["entries"])
+    assert s_data["transfer_audit"]["transfers"][0]["from_member_id"] == "XXXXXXXXXXXXXXXXXX0101"
+    assert s_data["transfer_audit"]["transfers"][0]["to_member_id"] == "XXXXXXXXXXXXXXXXXX0202"
+
+    # Eligibility MUST match raw old_mid and NOT double-count (30k transfer-in + 10k new contrib = 40k, NOT 70k)
+    elig_get = client.get(f"/api/epf/eligibility?user_id={pg_user}&calculation_date=2026-12-01")
+    assert elig_get.status_code == 200
+    e_data = elig_get.json()
+    assert e_data["balances"]["total_epf_balance"] == 40000.0
+    tl = e_data["service_summary"]["timeline"]
+    assert tl[0]["member_id"] == "XXXXXXXXXXXXXXXXXX0101"
+    assert tl[0]["transferred_to_member_id"] == "XXXXXXXXXXXXXXXXXX0202"
+    assert tl[1]["member_id"] == "XXXXXXXXXXXXXXXXXX0202"
+    assert old_mid not in str(e_data["missing_information"])
+    assert new_mid not in str(e_data["missing_information"])
+
+    elig_post = client.post(
+        "/api/epf/eligibility",
+        json={"user_id": pg_user, "calculation_date": "2026-12-01"},
+    )
+    assert elig_post.status_code == 200
+    assert elig_post.json()["balances"]["total_epf_balance"] == 40000.0

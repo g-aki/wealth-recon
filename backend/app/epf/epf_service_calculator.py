@@ -13,6 +13,8 @@ from decimal import Decimal
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.privacy import mask_identifier
+
 
 EPS_WAGE_CEILING_REVISION_DATE = date(2014, 9, 1)
 
@@ -218,7 +220,7 @@ def calculate_service_history(
                 elif latest_contrib:
                     doe = latest_contrib
                     warnings.append(
-                        f"{company} ({mid}): No Date of Exit recorded; last contribution was {latest_contrib.isoformat()}."
+                        f"{company} ({mask_identifier(mid) or mid}): No Date of Exit recorded; last contribution was {latest_contrib.isoformat()}."
                     )
                 else:
                     doe_source = "UNAVAILABLE"
@@ -243,7 +245,7 @@ def calculate_service_history(
                     doe_source=doe_source,
                 )
             )
-            missing_info.append(f"Missing or invalid joining/exit dates for {company} ({mid}).")
+            missing_info.append(f"Missing or invalid joining/exit dates for {company} ({mask_identifier(mid) or mid}).")
             continue
 
         # Add 1 month (approx 30 days) when DOJ and DOE are both 1st-of-month contribution dates

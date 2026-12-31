@@ -868,22 +868,79 @@ def _compute_epf_interest_audit(entries: List[Dict[str, Any]], as_of: date) -> D
     }
 
 
+def _load_epf_entries_raw(conn, user_id: int) -> List[Dict[str, Any]]:
+    """Load deduplicated, unmasked EPF passbook entries for server-side calculations."""
+    raw_rows = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT * FROM epf_passbook_entries
+            WHERE user_id = ?
+            ORDER BY transaction_date ASC, id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+    ]
+    if not raw_rows:
+        return []
+
+    seen_keys: set[tuple] = set()
+    entries: List[Dict[str, Any]] = []
+    for r in raw_rows:
+        k = (
+            r["member_id"],
+            r["financial_year"],
+            r["wage_month"] or "",
+            str(r["transaction_date"]),
+            r["tx_type"],
+            (r["particulars"] or "").strip(),
+            float(Decimal(str(r["ee_deposit"]))),
+            float(Decimal(str(r["er_deposit"]))),
+            float(Decimal(str(r["ee_withdrawal"]))),
+            float(Decimal(str(r["er_withdrawal"]))),
+        )
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        entries.append(
+            {
+                "id": r["id"],
+                "uan": r["uan"] or "",
+                "member_id": r["member_id"],
+                "company_name": r["company_name"],
+                "financial_year": r["financial_year"],
+                "wage_month": r["wage_month"] or "",
+                "transaction_date": str(r["transaction_date"]),
+                "particulars": r["particulars"],
+                "tx_type": r["tx_type"],
+                "ee_deposit": float(Decimal(str(r["ee_deposit"]))),
+                "er_deposit": float(Decimal(str(r["er_deposit"]))),
+                "eps_contribution": float(Decimal(str(r["eps_contribution"]))),
+                "ee_withdrawal": float(Decimal(str(r["ee_withdrawal"]))),
+                "er_withdrawal": float(Decimal(str(r["er_withdrawal"]))),
+            }
+        )
+    return entries
+
+
+def load_epf_entries(user_id: int = 1) -> List[Dict[str, Any]]:
+    """Return unmasked, deduplicated EPF entries for internal backend engines only.
+
+    Do NOT return this list directly from an API endpoint; mask at the response boundary.
+    """
+    conn = get_connection()
+    try:
+        return _load_epf_entries_raw(conn, user_id)
+    finally:
+        conn.close()
+
+
 def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
     """Consolidated EPF statement across multiple employers, Member IDs, and financial years."""
     conn = get_connection()
     try:
-        raw_rows = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT * FROM epf_passbook_entries
-                WHERE user_id = ?
-                ORDER BY transaction_date ASC, id ASC
-                """,
-                (user_id,),
-            ).fetchall()
-        ]
-        if not raw_rows:
+        entries = _load_epf_entries_raw(conn, user_id)
+        if not entries:
             return {
                 "has_epf": False,
                 "summary": {
@@ -914,44 +971,6 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
                 },
                 "interest_audit": _compute_epf_interest_audit([], date.today()),
             }
-
-        # Deduplicate overlapping passbook uploads by natural entry key
-        seen_keys: set[tuple] = set()
-        entries: List[Dict[str, Any]] = []
-        for r in raw_rows:
-            k = (
-                r["member_id"],
-                r["financial_year"],
-                r["wage_month"] or "",
-                str(r["transaction_date"]),
-                r["tx_type"],
-                (r["particulars"] or "").strip(),
-                float(Decimal(str(r["ee_deposit"]))),
-                float(Decimal(str(r["er_deposit"]))),
-                float(Decimal(str(r["ee_withdrawal"]))),
-                float(Decimal(str(r["er_withdrawal"]))),
-            )
-            if k in seen_keys:
-                continue
-            seen_keys.add(k)
-            entries.append(
-                {
-                    "id": r["id"],
-                    "uan": r["uan"] or "",
-                    "member_id": r["member_id"],
-                    "company_name": r["company_name"],
-                    "financial_year": r["financial_year"],
-                    "wage_month": r["wage_month"] or "",
-                    "transaction_date": str(r["transaction_date"]),
-                    "particulars": r["particulars"],
-                    "tx_type": r["tx_type"],
-                    "ee_deposit": float(Decimal(str(r["ee_deposit"]))),
-                    "er_deposit": float(Decimal(str(r["er_deposit"]))),
-                    "eps_contribution": float(Decimal(str(r["eps_contribution"]))),
-                    "ee_withdrawal": float(Decimal(str(r["ee_withdrawal"]))),
-                    "er_withdrawal": float(Decimal(str(r["er_withdrawal"]))),
-                }
-            )
 
         # Pre-scan TRANSFER_IN entries to identify Old Member IDs (used to pair outgoing Claims / Para 43 transfers)
         transfer_in_groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
