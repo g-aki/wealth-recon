@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Optional
 from urllib.parse import urlparse
 
 import psycopg2
 import pytest
+
+# Existing unit/integration tests call mutating endpoints without the per-launch browser token.
+# Dedicated security tests explicitly set REQUIRE_API_TOKEN=1 to verify enforcement.
+os.environ.setdefault("REQUIRE_API_TOKEN", "0")
 
 _FORBIDDEN_DB_NAMES = {"wealth_recon_db"}
 _KV_DB_RE = re.compile(r"(?:^|\s)dbname\s*=\s*(?:'([^']*)'|\"([^\"]*)\"|(\S+))", re.IGNORECASE)

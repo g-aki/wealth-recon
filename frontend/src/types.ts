@@ -1,3 +1,5 @@
+import { FxWarningsPayload } from "./components/FxWarningBanner";
+
 export interface KPIs {
   total_invested: number;
   groww_direct_invested: number;
@@ -514,7 +516,9 @@ export interface UsPortfolioData {
       unmatched_qty: number;
       sell_usd: number;
     }[];
+    fx_warnings?: FxWarningsPayload;
   };
+  fx_warnings?: FxWarningsPayload;
 }
 
 export interface UserProfile {

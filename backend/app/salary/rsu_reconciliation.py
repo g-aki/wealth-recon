@@ -6,7 +6,7 @@ from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional
 
-from app.fx_rates import get_fx_resolver
+from app.fx_rates import FxWarningCollector, get_fx_resolver
 from app.salary.analytics import indian_fy_label
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,7 @@ def reconcile_salary_rsu_with_us_stocks(
             b["payslip_rsu_adj_inr"] += amt
 
     lots_by_period: Dict[str, Dict[str, Any]] = {}
+    fx_warnings = FxWarningCollector()
     for lot in us_lots:
         acq_str = str(lot.get("acquired_date") or "")[:10]
         try:
@@ -92,11 +93,15 @@ def reconcile_salary_rsu_with_us_stocks(
         rate = default_usd_inr
         if fx_resolver is not None:
             try:
-                rate_dec, _, _ = fx_resolver.resolve(dt, "tt_buy", Decimal(str(default_usd_inr)))
+                rate_dec, matched_dt, match_status = fx_resolver.resolve(dt, "tt_buy", Decimal(str(default_usd_inr)))
                 rate = float(rate_dec)
+                fx_warnings.record(f"RSU recon lot ({lot.get('symbol') or 'US'})", dt, rate_dec, matched_dt, match_status)
             except Exception as exc:
                 logger.warning("FX resolution failed for US lot acquired on %s; using default %.2f: %s", dt, default_usd_inr, exc)
                 rate = default_usd_inr
+                fx_warnings.record(f"RSU recon lot ({lot.get('symbol') or 'US'})", dt, rate, None, "DEFAULT_FALLBACK")
+        else:
+            fx_warnings.record(f"RSU recon lot ({lot.get('symbol') or 'US'})", dt, rate, None, "DEFAULT_FALLBACK")
 
         cost_usd = float(lot.get("cost_basis") or 0)
         cost_inr = cost_usd * rate
@@ -270,6 +275,7 @@ def reconcile_salary_rsu_with_us_stocks(
         },
         "fy_summary": fy_summary,
         "items": monthly_rows,
+        "fx_warnings": fx_warnings.to_dict(),
     }
 
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.analytics import get_epf_summary, get_us_realized_capital_gains, load_epf_entries
 from app.db import get_connection
 from app.epf.epf_eligibility_engine import evaluate_epf_eligibility
-from app.fx_rates import get_fx_resolver, list_fx_rates, upsert_fx_rates
+from app.fx_rates import FxWarningCollector, get_fx_resolver, list_fx_rates, upsert_fx_rates
 
 router = APIRouter()
 
@@ -70,7 +70,9 @@ def us_portfolio(
         lt_cur_inr = Decimal("0")
 
         today = date.today()
+        fx_warnings = FxWarningCollector()
         cur_fx_rate, cur_fx_date, cur_fx_status = fx.resolve(today, rate_type=rt, default_rate=fallback_dec)
+        fx_warnings.record("US portfolio current USD/INR", today, cur_fx_rate, cur_fx_date, cur_fx_status)
         try:
             cutoff_2yr = today.replace(year=today.year - 2)
         except ValueError:
@@ -94,6 +96,7 @@ def us_portfolio(
             india_hp = "Long Term" if is_long_term else "Short Term"
 
             acq_fx_rate, acq_fx_date, acq_fx_status = fx.resolve(acq_dt, rate_type="tt_buy", default_rate=fallback_dec)
+            fx_warnings.record(f"US lot acquisition ({r['symbol']})", acq_dt, acq_fx_rate, acq_fx_date, acq_fx_status)
             inv_inr = (inv * acq_fx_rate).quantize(Decimal("0.01"))
             cur_inr = (cur * cur_fx_rate).quantize(Decimal("0.01"))
             pnl_inr = (cur_inr - inv_inr).quantize(Decimal("0.01"))
@@ -275,6 +278,7 @@ def us_portfolio(
             exec_raw = drow["execution_date"]
             exec_dt = exec_raw if isinstance(exec_raw, date) else date.fromisoformat(str(exec_raw)[:10])
             d_fx_rate, d_fx_date, d_fx_status = fx.resolve(exec_dt, rate_type="tt_buy", default_rate=fallback_dec)
+            fx_warnings.record(f"US dividend ({drow['symbol'] or 'US_DIV'})", exec_dt, d_fx_rate, d_fx_date, d_fx_status)
             amt_inr = (amt_usd * d_fx_rate).quantize(Decimal("0.01"))
 
             if drow["transaction_type"] == "DIVIDEND":
@@ -352,6 +356,7 @@ def us_portfolio(
             "realized_capital_gains": get_us_realized_capital_gains(
                 conn, user_id, fx, fallback_dec, rate_type=rt
             ),
+            "fx_warnings": fx_warnings.to_dict(),
         }
     finally:
         conn.close()

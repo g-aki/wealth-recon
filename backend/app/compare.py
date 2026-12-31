@@ -996,39 +996,33 @@ def get_paytm_mf_audit(user_id: int = 1) -> Dict[str, Any]:
         conn.close()
 
 
-def _fifo_lots_with_dates(txs: List[Dict[str, Any]], key_fn) -> Dict[str, deque]:
-    lots_map: Dict[str, deque] = {}
-    for t in txs:
-        if not is_executed_order_status(t.get("order_status")):
-            continue
-        k = key_fn(t)
-        if not k:
-            continue
-        q = Decimal(t["quantity"])
-        p = Decimal(t["unit_price"])
-        dt = t["execution_date"]
-        lots = lots_map.setdefault(k, deque())
-        if t["transaction_type"] == "BUY":
-            lots.append([q, p, dt])
-        elif t["transaction_type"] == "SELL":
-            rem = q
-            while rem > 0 and lots:
-                if lots[0][0] <= rem:
-                    rem -= lots[0][0]
-                    lots.popleft()
-                else:
-                    lots[0][0] -= rem
-                    rem = Decimal("0")
-    return lots_map
+def _fifo_lots_with_dates(
+    txs: List[Dict[str, Any]],
+    key_fn,
+    corporate_actions: List[Dict[str, Any]] | None = None,
+) -> Dict[str, deque]:
+    """Build remaining open FIFO lots using the shared corporate-action-aware FIFO engine."""
+    from app.fifo_engine import run_fifo_with_corporate_actions
+
+    rem_by_key, _, _ = run_fifo_with_corporate_actions(txs, corporate_actions, key_fn=key_fn)
+    return {
+        k: deque([[lot.qty, lot.unit_cost, lot.buy_date] for lot in q])
+        for k, q in rem_by_key.items()
+    }
 
 
 def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> Dict[str, Any]:
+    from app.fifo_engine import load_approved_corporate_actions
+    from app.fund_classifier import classify_tax_asset_type
+    from app.tax_rules import classify_term_and_rate
+
     as_of_date = date.fromisoformat(as_of) if as_of else date.today()
     cutoff = (as_of_date - timedelta(days=365)).isoformat()
     conn = get_connection()
     try:
         # Unified primary Indian holdings (matches Overview, Balance Sheet, Rebalance, Stress Test)
         holdings, _, _ = load_current_holdings(conn, user_id)
+        approved_actions = load_approved_corporate_actions(conn, user_id)
 
         # 1. Groww Stocks/ETF/Bond FIFO lots
         groww_eq_txs = [
@@ -1039,7 +1033,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
             ).fetchall()
             if is_executed_order_status(r.get("order_status"))
         ]
-        groww_eq_lots = _fifo_lots_with_dates(groww_eq_txs, lambda t: t.get("isin"))
+        groww_eq_lots = _fifo_lots_with_dates(groww_eq_txs, lambda t: t.get("isin"), approved_actions)
 
         # 2. Paytm Stocks/ETF FIFO lots (Paytm_EQ + gap-fill Paytm_ATS)
         eq_trades = [
@@ -1061,7 +1055,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
         ]
         gap_ats = [t for t in ats_trades if (t["execution_date"], t["isin"], t["transaction_type"]) not in eq_keys]
         paytm_eq_txs = sorted(eq_trades + gap_ats, key=lambda t: (t["execution_date"], t["id"]))
-        paytm_eq_lots = _fifo_lots_with_dates(paytm_eq_txs, lambda t: t.get("isin"))
+        paytm_eq_lots = _fifo_lots_with_dates(paytm_eq_txs, lambda t: t.get("isin"), approved_actions)
 
         # 2b. Zerodha Equity FIFO lots from Zerodha tradebook
         zerodha_txs = [
@@ -1072,7 +1066,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
             ).fetchall()
             if is_executed_order_status(r.get("order_status"))
         ]
-        zerodha_lots = _fifo_lots_with_dates(zerodha_txs, lambda t: t.get("isin"))
+        zerodha_lots = _fifo_lots_with_dates(zerodha_txs, lambda t: t.get("isin"), approved_actions)
         zerodha_earliest_date = zerodha_txs[0]["execution_date"] if zerodha_txs else None
 
         # 3. MF FIFO lots from CAMS_PDF (by normalized folio + name) and Groww MF orders (for Demat MFs)
@@ -1096,7 +1090,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
             ).fetchall()
             if is_executed_order_status(r.get("order_status"))
         ]
-        groww_mf_lots = _fifo_lots_with_dates(groww_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
+        groww_mf_lots = _fifo_lots_with_dates(groww_mf_txs, lambda t: _norm_name(t.get("instrument_name")), approved_actions)
 
         paytm_mf_txs = [
             dict(r)
@@ -1106,7 +1100,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
             ).fetchall()
             if is_executed_order_status(r.get("order_status"))
         ]
-        paytm_mf_lots = _fifo_lots_with_dates(paytm_mf_txs, lambda t: _norm_name(t.get("instrument_name")))
+        paytm_mf_lots = _fifo_lots_with_dates(paytm_mf_txs, lambda t: _norm_name(t.get("instrument_name")), approved_actions)
 
         def _empty_bucket() -> Dict[str, Decimal]:
             return {
@@ -1162,7 +1156,7 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                         by_name.keys(),
                         key=lambda nm: len(h_words & set(_norm_name(nm).split())),
                     )
-                    lots = _fifo_lots_with_dates(by_name[best_name], lambda t: t["instrument_name"]).get(
+                    lots = _fifo_lots_with_dates(by_name[best_name], lambda t: t["instrument_name"], approved_actions).get(
                         best_name, deque()
                     )
                 if not lots and h["source_system"] == "Paytm_PDF":
@@ -1170,13 +1164,21 @@ def get_holding_horizon_analysis(as_of: str | None = None, user_id: int = 1) -> 
                 if not lots:
                     lots = groww_mf_lots.get(_norm_name(h["instrument_name"]), deque())
 
+            tax_asset_type = classify_tax_asset_type(
+                h["asset_class"],
+                h["instrument_name"],
+                category=h.get("category"),
+                market="IN",
+            )
             lt_qty = Decimal("0")
             lt_cost = Decimal("0")
             st_qty = Decimal("0")
             st_cost = Decimal("0")
 
             for lq, lp, ldt in lots:
-                if ldt <= cutoff:
+                buy_dt = date.fromisoformat(str(ldt)[:10])
+                term_info = classify_term_and_rate(tax_asset_type, buy_dt, as_of_date)
+                if term_info["term"] == "LTCG":
                     lt_qty += lq
                     lt_cost += lq * lp
                 else:

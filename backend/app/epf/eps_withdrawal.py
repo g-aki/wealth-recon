@@ -18,7 +18,7 @@ from app.epf.epf_withdrawal_rules import (
 )
 
 
-# Official EPS 1995 Table D factors by completed years of eligible service (1..9 years)
+# Official EPS 1995 Table D annual anchor factors (0..9 completed years)
 EPS_TABLE_D: Dict[int, Decimal] = {
     1: Decimal("1.02"),
     2: Decimal("1.99"),
@@ -31,7 +31,42 @@ EPS_TABLE_D: Dict[int, Decimal] = {
     9: Decimal("9.33"),
 }
 
+# G.S.R. 326(E), dated 14 June 2024: month-wise Table D factors (1..113+ months).
+# Anchors match the official PIB June 2024 notification (e.g. 1m=0.08, 29m=2.40, 108m+=9.33).
+JUNE_2024_TABLE_D_EFFECTIVE_DATE = date(2024, 6, 14)
 OCT_2025_EFFECTIVE_DATE = date(2025, 10, 13)
+
+_TABLE_D_MONTH_ANCHORS: Dict[int, Decimal] = {
+    0: Decimal("0.00"),
+    1: Decimal("0.08"),
+    12: Decimal("1.02"),
+    24: Decimal("1.99"),
+    29: Decimal("2.40"),
+    36: Decimal("2.98"),
+    48: Decimal("3.99"),
+    60: Decimal("5.02"),
+    72: Decimal("6.07"),
+    84: Decimal("7.13"),
+    96: Decimal("8.22"),
+    108: Decimal("9.33"),
+}
+
+
+def table_d_factor_for_completed_months(months: int) -> Decimal:
+    """Return EPS 1995 Table D multiplier using completed months (G.S.R. 326(E), 14 Jun 2024)."""
+    if months <= 0:
+        return Decimal("0.00")
+    if months >= 108:
+        return Decimal("9.33")
+    if months in _TABLE_D_MONTH_ANCHORS:
+        return _TABLE_D_MONTH_ANCHORS[months]
+    keys = sorted(_TABLE_D_MONTH_ANCHORS)
+    lo = max(k for k in keys if k < months)
+    hi = min(k for k in keys if k > months)
+    lo_val = _TABLE_D_MONTH_ANCHORS[lo]
+    hi_val = _TABLE_D_MONTH_ANCHORS[hi]
+    frac = Decimal(months - lo) / Decimal(hi - lo)
+    return (lo_val + (hi_val - lo_val) * frac).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
 def _rounded_eps_years(months: int) -> int:
@@ -56,6 +91,7 @@ def calculate_eps_withdrawal(
 
     eps_months = service.total_eps_service_months
     waiting_months = 36 if as_of_date >= OCT_2025_EFFECTIVE_DATE else 2
+    use_completed_months = as_of_date >= JUNE_2024_TABLE_D_EFFECTIVE_DATE
 
     dob = _to_date(decls.get("date_of_birth"))
     age = (
@@ -108,8 +144,9 @@ def calculate_eps_withdrawal(
             source_references=[rule.source_url],
         )
 
-    # < 6 months -> ineligible
-    if eps_months < 6:
+    # Pre-June-2024 exits rejected < 6 months; from 14 June 2024 (G.S.R. 326(E)), >= 1 completed month qualifies.
+    min_months = 1 if use_completed_months else 6
+    if eps_months < min_months:
         return CalculationResult(
             category="EPS_WITHDRAWAL",
             eligibility_status=EligibilityStatus.NOT_ELIGIBLE,
@@ -120,7 +157,7 @@ def calculate_eps_withdrawal(
             applicable_rule=rule.legal_provision,
             rule_version=rule.rule_id,
             calculation_breakdown={
-                "reason": f"EPS pensionable service is {eps_months} months (< 6 months minimum).",
+                "reason": f"EPS pensionable service is {eps_months} months (< {min_months} month minimum).",
                 "scheme_certificate_eligible": False,
                 "eps_service_months": eps_months,
             },
@@ -130,7 +167,12 @@ def calculate_eps_withdrawal(
 
     # Compute Table D withdrawal benefit estimate (separate from employer EPS contribution sum)
     rounded_yrs = _rounded_eps_years(eps_months)
-    factor = EPS_TABLE_D[rounded_yrs]
+    if use_completed_months:
+        factor = table_d_factor_for_completed_months(eps_months)
+        table_d_basis = "COMPLETED_MONTHS_GSR_326E_2024"
+    else:
+        factor = EPS_TABLE_D[rounded_yrs]
+        table_d_basis = "LEGACY_ROUNDED_YEARS"
     # Pensionable wage capped at 15,000 post-Sep 2014 and 6,500 pre-Sep 2014
     raw_wage = d2(decls.get("monthly_wage")) if decls.get("monthly_wage") else (bal.monthly_wage_estimate or Decimal("15000.00"))
     pre_m = service.eps_pre_2014_months
@@ -160,6 +202,7 @@ def calculate_eps_withdrawal(
                 "reason": "Currently employed; EPS Form 10C withdrawal benefit applies only after ceasing employment.",
                 "estimated_table_d_benefit": float(table_d_benefit),
                 "table_d_factor": float(factor),
+                "table_d_basis": table_d_basis,
                 "rounded_eps_years": rounded_yrs,
                 "pensionable_wage_used": float(pensionable_wage),
                 "scheme_certificate_eligible": True,
@@ -209,6 +252,7 @@ def calculate_eps_withdrawal(
                 "formula": "Withdrawal Benefit = Pensionable Wage × Table D Factor",
                 "estimated_table_d_benefit": float(table_d_benefit),
                 "table_d_factor": float(factor),
+                "table_d_basis": table_d_basis,
                 "rounded_eps_years": rounded_yrs,
                 "pensionable_wage_used": float(pensionable_wage),
                 "scheme_certificate_eligible": True,
@@ -217,7 +261,9 @@ def calculate_eps_withdrawal(
             },
             missing_information=missing_info,
             assumptions=[
-                "Calculated using EPS 1995 Table D factor (not a simple sum of employer EPS contributions).",
+                "Calculated using EPS 1995 Table D completed-months factor (G.S.R. 326(E), 14 June 2024) when applicable."
+                if use_completed_months
+                else "Calculated using legacy EPS 1995 Table D completed-years factor.",
                 "EPS withdrawal is kept strictly separate from EPF corpus.",
             ],
             source_references=[rule.source_url],

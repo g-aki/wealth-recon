@@ -1342,13 +1342,16 @@ def get_epf_summary(user_id: int = 1) -> Dict[str, Any]:
 
 
 def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
-    """Compute FIFO realized STCG/LTCG by Indian Financial Year across Groww, Paytm Money, and Zerodha."""
+    """Compute FIFO realized STCG/LTCG by Indian FY using shared corporate-action FIFO & dated tax rules."""
+    from app.fifo_engine import load_approved_corporate_actions, run_fifo_with_corporate_actions
     from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status
+    from app.fund_classifier import classify_tax_asset_type
+    from app.tax_rules import apply_s112a_grandfathering, classify_term_and_rate
 
     conn = get_connection()
     try:
         rows = [
-            r
+            dict(r)
             for r in conn.execute(
                 f"""
                 SELECT * FROM consolidated_transactions
@@ -1377,93 +1380,109 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
             if r["source_system"] == "Paytm_EQ"
         }
 
-        queues: Dict[Tuple[str, str, str], deque] = {}
+        deduped_rows = [
+            r for r in rows
+            if not (r["source_system"] == "Paytm_ATS" and _paytm_trade_key(r) in eq_keys)
+        ]
+
+        def _broker_for(r: Dict[str, Any]) -> str:
+            ss = r["source_system"]
+            return "Groww" if ss == "Groww" else ("Zerodha" if ss == "Zerodha" else "Paytm Money")
+
+        approved_actions = load_approved_corporate_actions(conn, user_id)
+        _, fifo_events, fifo_unmatched = run_fifo_with_corporate_actions(
+            deduped_rows,
+            approved_actions,
+            key_fn=lambda r: (
+                _broker_for(r),
+                r["asset_class"],
+                r["isin"] or _norm_name(r["instrument_name"]),
+            ),
+        )
+
         realized_lots: List[Dict[str, Any]] = []
         unmatched_sells: List[Dict[str, Any]] = []
 
-        for r in rows:
-            ss = r["source_system"]
-            dt_str = str(r["execution_date"])[:10]
-            if ss == "Paytm_ATS" and _paytm_trade_key(r) in eq_keys:
-                continue
+        for ev in fifo_events:
+            broker, asset_class, _ = ev.key
+            r = ev.sell_tx
+            buy_dt = date.fromisoformat(ev.buy_date)
+            sell_dt = date.fromisoformat(ev.sell_date)
+            fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+            fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
 
-            broker = (
-                "Groww"
-                if ss == "Groww"
-                else ("Zerodha" if ss == "Zerodha" else "Paytm Money")
+            tax_asset_type = classify_tax_asset_type(
+                asset_class,
+                r["instrument_name"],
+                category=r.get("category"),
+                market="IN",
             )
-            qty = float(Decimal(str(r["quantity"] or 0)))
-            amt = float(Decimal(str(r["gross_amount"] or 0)))
-            if qty <= 0:
-                continue
+            eff_unit_cost, gf_applied, gf_missing = apply_s112a_grandfathering(
+                ev.buy_unit_cost,
+                ev.fmv_2018_01_31,
+                ev.sell_unit_price,
+                buy_dt,
+                tax_asset_type,
+            )
+            rule_info = classify_term_and_rate(tax_asset_type, buy_dt, sell_dt)
+            buy_cost = float(ev.qty * eff_unit_cost)
+            sell_val = float(ev.qty * ev.sell_unit_price)
+            gain = sell_val - buy_cost
+            est_tax = max(0.0, gain) * (rule_info["rate_pct"] / 100.0)
 
-            tt = (r["transaction_type"] or "").upper()
-            inst_key = r["isin"] or _norm_name(r["instrument_name"])
-            q_key = (broker, r["asset_class"], inst_key)
+            realized_lots.append(
+                {
+                    "financial_year": fy,
+                    "broker": broker,
+                    "asset_class": asset_class,
+                    "tax_asset_type": tax_asset_type,
+                    "instrument_name": r["instrument_name"],
+                    "isin": r["isin"],
+                    "buy_date": ev.buy_date,
+                    "sell_date": ev.sell_date,
+                    "holding_days": rule_info["holding_days"],
+                    "term": rule_info["term"],
+                    "rule_id": rule_info["rule_id"],
+                    "regime": rule_info["regime"],
+                    "tax_rate_pct": rule_info["rate_pct"],
+                    "estimated_tax": round(est_tax, 2),
+                    "is_bonus": ev.is_bonus,
+                    "grandfathering_applied": gf_applied,
+                    "grandfathering_fmv_missing": gf_missing,
+                    "quantity": round(float(ev.qty), 4),
+                    "buy_value": round(buy_cost, 2),
+                    "sell_value": round(sell_val, 2),
+                    "gain": round(gain, 2),
+                }
+            )
 
-            if tt == "BUY":
-                unit_cost = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
-                queues.setdefault(q_key, deque()).append([qty, unit_cost, dt_str])
-            elif tt == "SELL":
-                sell_price = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
-                sell_dt = date.fromisoformat(dt_str)
-                fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
-                fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
-                lt_thresh = 730 if r["asset_class"] == "Bond" else 365
+        for um in fifo_unmatched:
+            broker, asset_class, _ = um.key
+            r = um.sell_tx
+            sell_dt = date.fromisoformat(um.sell_date)
+            fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+            fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
+            unmatched_sells.append(
+                {
+                    "financial_year": fy,
+                    "broker": broker,
+                    "asset_class": asset_class,
+                    "instrument_name": r["instrument_name"],
+                    "isin": r["isin"],
+                    "sell_date": um.sell_date,
+                    "unmatched_qty": round(float(um.unmatched_qty), 4),
+                    "sell_value": round(float(um.unmatched_qty * um.sell_unit_price), 2),
+                }
+            )
 
-                q = queues.setdefault(q_key, deque())
-                rem = qty
-                while rem > 1e-6 and q:
-                    lot = q[0]
-                    take = min(rem, lot[0])
-                    buy_cost = take * lot[1]
-                    sell_val = take * sell_price
-                    gain = sell_val - buy_cost
-                    days = (sell_dt - date.fromisoformat(lot[2])).days
-                    term = "LTCG" if days > lt_thresh else "STCG"
-
-                    realized_lots.append(
-                        {
-                            "financial_year": fy,
-                            "broker": broker,
-                            "asset_class": r["asset_class"],
-                            "instrument_name": r["instrument_name"],
-                            "isin": r["isin"],
-                            "buy_date": lot[2],
-                            "sell_date": dt_str,
-                            "holding_days": days,
-                            "term": term,
-                            "quantity": round(take, 4),
-                            "buy_value": round(buy_cost, 2),
-                            "sell_value": round(sell_val, 2),
-                            "gain": round(gain, 2),
-                        }
-                    )
-                    lot[0] -= take
-                    rem -= take
-                    if lot[0] <= 1e-6:
-                        q.popleft()
-
-                if rem > 1e-4:
-                    unmatched_sells.append(
-                        {
-                            "financial_year": fy,
-                            "broker": broker,
-                            "asset_class": r["asset_class"],
-                            "instrument_name": r["instrument_name"],
-                            "isin": r["isin"],
-                            "sell_date": dt_str,
-                            "unmatched_qty": round(rem, 4),
-                            "sell_value": round(rem * sell_price, 2),
-                        }
-                    )
-
-        # Aggregate by FY and (FY, Broker)
+        # Aggregate by FY, (FY, Broker), and (FY, Regime)
         by_fy_map: Dict[str, Dict[str, Any]] = {}
         by_fy_broker_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        by_regime_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
         for lot in realized_lots:
             fy = lot["financial_year"]
             brk = lot["broker"]
+            reg = lot["regime"]
             for target in (
                 by_fy_map.setdefault(
                     fy,
@@ -1482,6 +1501,19 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
                     {
                         "financial_year": fy,
                         "broker": brk,
+                        "lots_count": 0,
+                        "stcg_gain": 0.0,
+                        "ltcg_gain": 0.0,
+                        "total_gain": 0.0,
+                        "buy_cost": 0.0,
+                        "sell_proceeds": 0.0,
+                    },
+                ),
+                by_regime_map.setdefault(
+                    (fy, reg),
+                    {
+                        "financial_year": fy,
+                        "regime": reg,
                         "lots_count": 0,
                         "stcg_gain": 0.0,
                         "ltcg_gain": 0.0,
@@ -1510,6 +1542,11 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
             r = by_fy_broker_map[key]
             by_fy_broker.append({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
 
+        by_regime = []
+        for key in sorted(by_regime_map):
+            r = by_regime_map[key]
+            by_regime.append({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
+
         total_stcg = round(sum(r["stcg_gain"] for r in by_fy), 2)
         total_ltcg = round(sum(r["ltcg_gain"] for r in by_fy), 2)
         total_cost = round(sum(r["buy_cost"] for r in by_fy), 2)
@@ -1526,9 +1563,12 @@ def get_indian_capital_gains(user_id: int = 1) -> Dict[str, Any]:
                 "lots_count": len(realized_lots),
                 "unmatched_sells_count": len(unmatched_sells),
                 "unmatched_proceeds": unmatched_proceeds,
+                "corporate_actions_applied": len(approved_actions),
+                "grandfathering_fmv_missing_count": sum(1 for l in realized_lots if l["grandfathering_fmv_missing"]),
             },
             "by_fy": by_fy,
             "by_fy_broker": by_fy_broker,
+            "by_regime": by_regime,
             "realized_lots": sorted(realized_lots, key=lambda x: x["sell_date"], reverse=True),
             "unmatched_sells": unmatched_sells,
         }
@@ -1543,11 +1583,15 @@ def get_us_realized_capital_gains(
     fallback_dec: Decimal,
     rate_type: str = "tt_buy",
 ) -> Dict[str, Any]:
-    """Compute FIFO realized STCG/LTCG (>730 days per India Foreign Equity rule) in USD & INR from US BUY/SELL rows."""
+    """Compute FIFO realized STCG/LTCG using shared corporate-action FIFO, Rule 115 FX, and ESPP FMV cost."""
+    from app.fifo_engine import load_approved_corporate_actions, run_fifo_with_corporate_actions
     from app.foundation import EXECUTED_ORDER_SQL, is_executed_order_status
+    from app.fx_rates import FxWarningCollector
+    from app.tax_rules import classify_term_and_rate, compute_espp_tax_cost_basis, rule115_fx_date
 
+    fx_warnings = FxWarningCollector()
     rows = [
-        r
+        dict(r)
         for r in conn.execute(
             f"""
             SELECT * FROM consolidated_transactions
@@ -1560,79 +1604,89 @@ def get_us_realized_capital_gains(
         if is_executed_order_status(r.get("order_status"))
     ]
 
-    queues: Dict[str, deque] = {}
+    approved_actions = load_approved_corporate_actions(conn, user_id)
+
+    def _us_unit_cost(obj: Dict[str, Any], qty: Decimal, amt: Decimal) -> Decimal:
+        raw_cost = (amt / qty) if amt > 0 else Decimal(str(obj.get("unit_price") or 0))
+        src = str(obj.get("share_source") or obj.get("source_system") or "").upper()
+        fmv_raw = obj.get("fmv_at_purchase")
+        fmv_dec = Decimal(str(fmv_raw)) if fmv_raw not in (None, "") else None
+        if "ESPP" in src:
+            return compute_espp_tax_cost_basis(raw_cost, fmv_dec, taxed_as_perquisite=True)
+        return raw_cost
+
+    _, fifo_events, fifo_unmatched = run_fifo_with_corporate_actions(
+        rows,
+        approved_actions,
+        key_fn=lambda r: (r["symbol"] or r["instrument_name"] or "UNKNOWN").upper(),
+        unit_cost_fn=_us_unit_cost,
+    )
+
     realized_lots: List[Dict[str, Any]] = []
     unmatched_sells: List[Dict[str, Any]] = []
 
-    for r in rows:
-        sym = (r["symbol"] or r["instrument_name"] or "UNKNOWN").upper()
-        qty = float(Decimal(str(r["quantity"] or 0)))
-        amt = float(Decimal(str(r["gross_amount"] or 0)))
-        if qty <= 0:
-            continue
-        tt = (r["transaction_type"] or "").upper()
-        dt_str = str(r["execution_date"])[:10]
+    for ev in fifo_events:
+        sym = str(ev.key)
+        sell_dt = date.fromisoformat(ev.sell_date)
+        buy_dt = date.fromisoformat(ev.buy_date)
+        fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+        fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
 
-        if tt == "BUY":
-            unit_cost = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
-            queues.setdefault(sym, deque()).append([qty, unit_cost, dt_str])
-        elif tt == "SELL":
-            sell_price = amt / qty if amt > 0 else float(Decimal(str(r["unit_price"] or 0)))
-            sell_dt = date.fromisoformat(dt_str)
-            fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
-            fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
-            sell_fx, _, _ = fx.resolve(sell_dt, rate_type=rate_type, default_rate=fallback_dec)
-            sell_fx_f = float(sell_fx)
+        # Income-tax Rule 115: last day of month preceding month of transfer
+        sell_r115_dt = rule115_fx_date(sell_dt)
+        sell_fx, sell_fx_dt, sell_fx_status = fx.resolve(sell_r115_dt, rate_type=rate_type, default_rate=fallback_dec)
+        fx_warnings.record(f"US realized sale ({sym}, Rule 115)", sell_r115_dt, sell_fx, sell_fx_dt, sell_fx_status)
 
-            q = queues.setdefault(sym, deque())
-            rem = qty
-            while rem > 1e-6 and q:
-                lot = q[0]
-                take = min(rem, lot[0])
-                buy_usd = take * lot[1]
-                sell_usd = take * sell_price
-                gain_usd = sell_usd - buy_usd
-                buy_dt = date.fromisoformat(lot[2])
-                days = (sell_dt - buy_dt).days
-                term = "LTCG" if days > 730 else "STCG"
+        buy_r115_dt = rule115_fx_date(buy_dt)
+        buy_fx, buy_fx_dt, buy_fx_status = fx.resolve(buy_r115_dt, rate_type="tt_buy", default_rate=fallback_dec)
+        fx_warnings.record(f"US realized cost ({sym}, Rule 115)", buy_r115_dt, buy_fx, buy_fx_dt, buy_fx_status)
 
-                buy_fx, _, _ = fx.resolve(buy_dt, rate_type="tt_buy", default_rate=fallback_dec)
-                buy_inr = buy_usd * float(buy_fx)
-                sell_inr = sell_usd * sell_fx_f
-                gain_inr = sell_inr - buy_inr
+        rule_info = classify_term_and_rate("US_EQUITY", buy_dt, sell_dt)
+        buy_usd = float(ev.qty * ev.buy_unit_cost)
+        sell_usd = float(ev.qty * ev.sell_unit_price)
+        gain_usd = sell_usd - buy_usd
+        buy_inr = buy_usd * float(buy_fx)
+        sell_inr = sell_usd * float(sell_fx)
+        gain_inr = sell_inr - buy_inr
 
-                realized_lots.append(
-                    {
-                        "financial_year": fy,
-                        "symbol": sym,
-                        "buy_date": lot[2],
-                        "sell_date": dt_str,
-                        "holding_days": days,
-                        "term": term,
-                        "quantity": round(take, 4),
-                        "buy_usd": round(buy_usd, 2),
-                        "sell_usd": round(sell_usd, 2),
-                        "gain_usd": round(gain_usd, 2),
-                        "buy_inr": round(buy_inr, 2),
-                        "sell_inr": round(sell_inr, 2),
-                        "gain_inr": round(gain_inr, 2),
-                    }
-                )
-                lot[0] -= take
-                rem -= take
-                if lot[0] <= 1e-6:
-                    q.popleft()
+        realized_lots.append(
+            {
+                "financial_year": fy,
+                "symbol": sym,
+                "buy_date": ev.buy_date,
+                "sell_date": ev.sell_date,
+                "holding_days": rule_info["holding_days"],
+                "term": rule_info["term"],
+                "rule_id": rule_info["rule_id"],
+                "regime": rule_info["regime"],
+                "tax_rate_pct": rule_info["rate_pct"],
+                "sell_fx_rule": "RULE_115_PREV_MONTH_END",
+                "sell_fx_target_date": sell_r115_dt.isoformat(),
+                "sell_fx_date": sell_fx_dt,
+                "sell_fx_status": sell_fx_status,
+                "quantity": round(float(ev.qty), 4),
+                "buy_usd": round(buy_usd, 2),
+                "sell_usd": round(sell_usd, 2),
+                "gain_usd": round(gain_usd, 2),
+                "buy_inr": round(buy_inr, 2),
+                "sell_inr": round(sell_inr, 2),
+                "gain_inr": round(gain_inr, 2),
+            }
+        )
 
-            if rem > 1e-4:
-                unmatched_sells.append(
-                    {
-                        "financial_year": fy,
-                        "symbol": sym,
-                        "sell_date": dt_str,
-                        "unmatched_qty": round(rem, 4),
-                        "sell_usd": round(rem * sell_price, 2),
-                    }
-                )
+    for um in fifo_unmatched:
+        sell_dt = date.fromisoformat(um.sell_date)
+        fy_start = sell_dt.year if sell_dt.month >= 4 else sell_dt.year - 1
+        fy = f"FY {fy_start}-{(fy_start + 1) % 100:02d}"
+        unmatched_sells.append(
+            {
+                "financial_year": fy,
+                "symbol": str(um.key),
+                "sell_date": um.sell_date,
+                "unmatched_qty": round(float(um.unmatched_qty), 4),
+                "sell_usd": round(float(um.unmatched_qty * um.sell_unit_price), 2),
+            }
+        )
 
     by_fy_map: Dict[str, Dict[str, Any]] = {}
     for lot in realized_lots:
@@ -1679,4 +1733,5 @@ def get_us_realized_capital_gains(
         "by_fy": by_fy,
         "realized_lots": sorted(realized_lots, key=lambda x: x["sell_date"], reverse=True),
         "unmatched_sells": unmatched_sells,
+        "fx_warnings": fx_warnings.to_dict(),
     }

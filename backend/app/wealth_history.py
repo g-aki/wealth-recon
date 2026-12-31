@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from app.analytics import compute_xirr, get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.foundation import get_consolidated_summary, load_current_holdings
-from app.fx_rates import get_fx_resolver
+from app.fx_rates import FxWarningCollector, get_fx_resolver
 from app.income_analytics import get_dividend_analytics
 
 
@@ -333,7 +333,9 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
 
     # US lots: separate brokerage cost vs RSU/ESPP cost + FX impact
     fx = get_fx_resolver("USD")
-    cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings = FxWarningCollector()
+    cur_rate, cur_fx_dt, cur_fx_status = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings.record("Attribution current USD/INR", date.today(), cur_rate, cur_fx_dt, cur_fx_status)
     cur_rate_f = float(cur_rate)
 
     us_rows = conn.execute(
@@ -353,7 +355,8 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
         mkt_usd = float(r["market_value"] or 0)
         acq_raw = r["acquired_date"]
         acq_dt = acq_raw if isinstance(acq_raw, date) else date.fromisoformat(str(acq_raw)[:10])
-        acq_rate, _, _ = fx.resolve(acq_dt, "tt_buy", 85.0)
+        acq_rate, acq_fx_dt, acq_fx_status = fx.resolve(acq_dt, "tt_buy", 85.0)
+        fx_warnings.record("Attribution US lot acquisition", acq_dt, acq_rate, acq_fx_dt, acq_fx_status)
         acq_rate_f = float(acq_rate)
 
         c_acq = cost_usd * acq_rate_f
@@ -426,4 +429,5 @@ def get_performance_attribution(conn, user_id: int) -> Dict[str, Any]:
         "us_xirr_pct": us_xirr,
         "components": components,
         "memo_items": memo_items,
+        "fx_warnings": fx_warnings.to_dict(),
     }

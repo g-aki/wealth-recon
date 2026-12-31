@@ -162,6 +162,78 @@ class FxRateResolver:
         first = self.rates[0]
         return first[idx], first[0].isoformat(), "NEAREST_FUTURE"
 
+    def resolve_rule115(
+        self,
+        transfer_date: date,
+        rate_type: str = "tt_buy",
+        default_rate: Decimal = Decimal("85.00"),
+    ) -> Tuple[Decimal, Optional[str], str, str]:
+        """Resolve FX rate under Income-tax Rule 115 (last day of month preceding transfer month).
+
+        Returns (rate, matched_date_iso, match_status, rule115_target_date_iso).
+        """
+        from app.tax_rules import rule115_fx_date
+
+        r115_dt = rule115_fx_date(transfer_date)
+        rate, matched_dt, status = self.resolve(r115_dt, rate_type=rate_type, default_rate=default_rate)
+        return rate, matched_dt, status, r115_dt.isoformat()
+
+
+class FxWarningCollector:
+    """Collects visible warnings whenever DEFAULT_FALLBACK or NEAREST_FUTURE FX rates are used."""
+
+    def __init__(self) -> None:
+        self._seen: set[Tuple[str, str, str]] = set()
+        self._items: List[Dict[str, Any]] = []
+
+    def record(
+        self,
+        context: str,
+        target_date: Any,
+        rate: Any,
+        matched_date: Optional[str],
+        status: str,
+    ) -> None:
+        if status not in ("DEFAULT_FALLBACK", "NEAREST_FUTURE"):
+            return
+        t_str = str(target_date)[:10] if target_date else "unknown"
+        dedup_key = (status, t_str, matched_date or "")
+        if dedup_key in self._seen:
+            return
+        self._seen.add(dedup_key)
+        rate_f = round(float(rate), 4)
+        if status == "DEFAULT_FALLBACK":
+            msg = (
+                f"No SBI TT FX rate available for {t_str} ({context}); "
+                f"used default fallback ₹{rate_f:.2f}."
+            )
+        else:
+            msg = (
+                f"No historical SBI TT FX rate on/before {t_str} ({context}); "
+                f"used nearest future rate ₹{rate_f:.2f} from {matched_date}."
+            )
+        self._items.append(
+            {
+                "context": context,
+                "target_date": t_str,
+                "matched_date": matched_date,
+                "rate": rate_f,
+                "status": status,
+                "message": msg,
+            }
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        default_cnt = sum(1 for i in self._items if i["status"] == "DEFAULT_FALLBACK")
+        future_cnt = sum(1 for i in self._items if i["status"] == "NEAREST_FUTURE")
+        return {
+            "has_warnings": bool(self._items),
+            "count": len(self._items),
+            "default_fallback_count": default_cnt,
+            "nearest_future_count": future_cnt,
+            "warnings": list(self._items),
+        }
+
 
 def get_fx_resolver(currency: str = "USD") -> FxRateResolver:
     return FxRateResolver(list_fx_rates(currency=currency))

@@ -11,7 +11,8 @@ from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.compare import get_holding_horizon_analysis
 from app.foundation import load_current_holdings
-from app.fx_rates import get_fx_resolver
+from app.fx_rates import FxWarningCollector, get_fx_resolver
+from app.fund_classifier import rebalance_bucket_allocations
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,9 @@ def get_portfolio_overlap(conn, user_id: int) -> Dict[str, Any]:
 def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     """Read-only tax-aware & capital gains harvesting simulation reusing existing holdings & SBI TT FX."""
     fx = get_fx_resolver("USD")
-    cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings = FxWarningCollector()
+    cur_rate, cur_fx_dt, cur_fx_status = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings.record("Tax simulation current USD/INR", date.today(), cur_rate, cur_fx_dt, cur_fx_status)
     cur_rate_f = float(cur_rate)
     today = date.today()
     try:
@@ -226,7 +229,8 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
     for r in us_rows:
         acq_raw = r["acquired_date"]
         acq_dt = acq_raw if isinstance(acq_raw, date) else date.fromisoformat(str(acq_raw)[:10])
-        acq_rate, _, _ = fx.resolve(acq_dt, "tt_buy", 85.0)
+        acq_rate, acq_fx_dt, acq_fx_status = fx.resolve(acq_dt, "tt_buy", 85.0)
+        fx_warnings.record(f"Tax simulation lot ({r['symbol']})", acq_dt, acq_rate, acq_fx_dt, acq_fx_status)
         cost_inr = float(r["cost_basis"] or 0) * float(acq_rate)
         mkt_inr = float(r["market_value"] or 0) * cur_rate_f
         pnl_inr = mkt_inr - cost_inr
@@ -287,6 +291,7 @@ def compute_tax_harvesting_simulation(conn, user_id: int) -> Dict[str, Any]:
             "estimated_tax_on_india_gains_inr": round(est_india_tax, 2),
         },
         "candidates": sorted(candidates, key=lambda x: x["unrealized_pnl_inr"]),
+        "fx_warnings": fx_warnings.to_dict(),
     }
 
 
@@ -371,12 +376,11 @@ def save_allocation_targets(conn, user_id: int, targets: Dict[str, float]) -> Di
 
 def get_rebalance_analysis(conn, user_id: int, mode: str = "FRESH_INVESTMENT") -> Dict[str, Any]:
     in_holdings, _, _ = load_current_holdings(conn, user_id)
-    in_eq_val = float(
-        sum((Decimal(str(h.get("current_value") or 0)) for h in in_holdings), Decimal("0"))
-    )
 
     fx = get_fx_resolver("USD")
-    cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings = FxWarningCollector()
+    cur_rate, cur_fx_dt, cur_fx_status = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings.record("Rebalance current USD/INR", date.today(), cur_rate, cur_fx_dt, cur_fx_status)
     us_row = conn.execute(
         "SELECT COALESCE(SUM(market_value), 0) AS val_usd FROM us_stock_lots WHERE user_id = ?",
         (user_id,),
@@ -388,16 +392,22 @@ def get_rebalance_analysis(conn, user_id: int, mode: str = "FRESH_INVESTMENT") -
     by_cat = (bs.get("totals") or {}).get("by_category") or {}
 
     current_buckets = {
-        "Indian Equity": in_eq_val,
+        "Indian Equity": 0.0,
         "US Equity": us_val_inr,
         "Debt & Retirement": epf_val + float(by_cat.get("FIXED_INCOME", 0)) + float(by_cat.get("RETIREMENT", 0)),
         "Gold": float(by_cat.get("GOLD", 0)),
         "Real Estate & Other": float(by_cat.get("REAL_ESTATE", 0)) + float(by_cat.get("INSURANCE", 0)),
     }
+    for h in in_holdings:
+        val = float(Decimal(str(h.get("current_value") or 0)))
+        for bucket_name, frac in rebalance_bucket_allocations(h):
+            current_buckets[bucket_name] = current_buckets.get(bucket_name, 0.0) + (val * frac)
 
     saved_rows = conn.execute(
         "SELECT bucket_name, target_pct FROM allocation_targets WHERE user_id = ?",
         (user_id,),
     ).fetchall()
     targets = {r["bucket_name"]: float(r["target_pct"]) for r in saved_rows} if saved_rows else dict(DEFAULT_TARGETS)
-    return compute_rebalance_plan(current_buckets, targets, mode=mode)
+    plan = compute_rebalance_plan(current_buckets, targets, mode=mode)
+    plan["fx_warnings"] = fx_warnings.to_dict()
+    return plan

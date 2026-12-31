@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Calculator, Layers, Scale } from "lucide-react";
+import FxWarningBanner, { FxWarningsPayload } from "../components/FxWarningBanner";
 
 interface RebalanceRow {
   bucket: string;
@@ -17,10 +18,12 @@ interface RebalanceData {
   fresh_capital_required_inr: number;
   disclaimer: string;
   allocations: RebalanceRow[];
+  fx_warnings?: FxWarningsPayload;
 }
 
 interface TaxSimData {
   disclaimer: string;
+  fx_warnings?: FxWarningsPayload;
   summary: {
     total_unrealized_pnl_inr: number;
     harvestable_loss_inr: number;
@@ -190,6 +193,7 @@ export default function IntelligencePage({ userId }: { userId: number }) {
 
       {subTab === "rebalance" && rebalance && (
         <div className="space-y-5">
+          <FxWarningBanner fxWarnings={rebalance.fx_warnings} />
           <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
             {rebalance.disclaimer}
           </div>
@@ -310,6 +314,7 @@ export default function IntelligencePage({ userId }: { userId: number }) {
 
       {subTab === "tax" && taxSim && (
         <div className="space-y-5">
+          <FxWarningBanner fxWarnings={taxSim.fx_warnings} />
           <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
             {taxSim.disclaimer}
           </div>

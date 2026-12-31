@@ -105,3 +105,40 @@ def test_death_claim_workflow():
     )
     assert res["cards"]["final_settlement"]["eligibility_status"] == "REQUIRES_LEGAL_REVIEW"
     assert res["cards"]["eps_withdrawal"]["eligibility_status"] == "REQUIRES_LEGAL_REVIEW"
+
+
+def test_eps_withdrawal_completed_months_pib_june_2024_rule():
+    from app.epf.eps_withdrawal import table_d_factor_for_completed_months
+
+    # Official PIB June 2024 example (G.S.R. 326(E)): 2 yrs 5 mos (29 mos) at ₹15,000 => ₹36,000.00
+    assert table_d_factor_for_completed_months(1) == Decimal("0.08")
+    assert table_d_factor_for_completed_months(29) == Decimal("2.40")
+    assert table_d_factor_for_completed_months(108) == Decimal("9.33")
+
+    entries_29m = _entries("2020-01-01", "2022-05-01")  # 29 completed months
+    res_29m = evaluate_epf_eligibility(
+        entries_29m,
+        as_of_date=date(2026, 12, 1),
+        member_declarations={"is_currently_employed": False, "date_of_exit": "2022-05-01", "monthly_wage": 15000},
+    )
+    eps_29 = res_29m["cards"]["eps_withdrawal"]
+    assert eps_29["eligibility_status"] == "ELIGIBLE"
+    assert eps_29["eligible_amount"] == 36000.00
+    assert eps_29["calculation_breakdown"]["table_d_basis"] == "COMPLETED_MONTHS_GSR_326E_2024"
+
+    # Under 6 months (3 completed months): ELIGIBLE post-14 Jun 2024, NOT_ELIGIBLE pre-14 Jun 2024
+    entries_3m = _entries("2022-01-01", "2022-03-01")
+    res_3m_new = evaluate_epf_eligibility(
+        entries_3m,
+        as_of_date=date(2026, 12, 1),
+        member_declarations={"is_currently_employed": False, "date_of_exit": "2022-03-01", "monthly_wage": 15000},
+    )
+    assert res_3m_new["cards"]["eps_withdrawal"]["eligibility_status"] == "ELIGIBLE"
+    assert res_3m_new["cards"]["eps_withdrawal"]["eligible_amount"] > 0
+
+    res_3m_old = evaluate_epf_eligibility(
+        entries_3m,
+        as_of_date=date(2023, 12, 1),
+        member_declarations={"is_currently_employed": False, "date_of_exit": "2022-03-01", "monthly_wage": 15000},
+    )
+    assert res_3m_old["cards"]["eps_withdrawal"]["eligibility_status"] == "NOT_ELIGIBLE"

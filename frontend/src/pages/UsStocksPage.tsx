@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Clock, DollarSign, TrendingUp } from "lucide-react";
 import { apiGet, apiPost } from "../api/client";
+import FxWarningBanner from "../components/FxWarningBanner";
 import UsCapitalGainsSection from "../components/UsCapitalGainsSection";
 import { usePagination } from "../components/TablePagination";
 import { ASSET_COLORS, UsPortfolioData, XirrAnalysis, fmtINR, fmtNum, fmtUSD } from "../types";
@@ -388,6 +389,7 @@ export default function UsStocksPage({ data, xirr }: UsStocksPageProps) {
 
   return (
     <div className="space-y-6">
+      <FxWarningBanner fxWarnings={activeData?.fx_warnings ?? activeData?.realized_capital_gains?.fx_warnings} />
       {/* Currency & SBI TT Rate Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">

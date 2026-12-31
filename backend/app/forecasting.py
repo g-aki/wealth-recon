@@ -10,7 +10,7 @@ from app.analytics import get_epf_summary
 from app.balance_sheet import get_balance_sheet_summary
 from app.data_quality import list_data_quality_issues
 from app.foundation import load_current_holdings
-from app.fx_rates import get_fx_resolver
+from app.fx_rates import FxWarningCollector, get_fx_resolver
 from app.planning import get_nominee_audit, list_goals_with_projections
 
 
@@ -196,7 +196,9 @@ def get_portfolio_stress_test(
     )
 
     fx = get_fx_resolver("USD")
-    cur_rate, _, _ = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings = FxWarningCollector()
+    cur_rate, cur_fx_dt, cur_fx_status = fx.resolve(date.today(), "tt_buy", 85.0)
+    fx_warnings.record("Stress test current USD/INR", date.today(), cur_rate, cur_fx_dt, cur_fx_status)
     us_row = conn.execute(
         "SELECT COALESCE(SUM(market_value), 0) AS val_usd FROM us_stock_lots WHERE user_id = ?",
         (user_id,),
@@ -233,7 +235,7 @@ def get_portfolio_stress_test(
             )
         )
 
-    return simulate_stress_test(
+    result = simulate_stress_test(
         buckets,
         equity_shock_pct=equity_shock_pct,
         us_fx_shock_pct=us_fx_shock_pct,
@@ -243,6 +245,8 @@ def get_portfolio_stress_test(
         concentrated_symbol_shock_pct=concentrated_shock_pct,
         concentrated_symbol_name=concentrated_symbol,
     )
+    result["fx_warnings"] = fx_warnings.to_dict()
+    return result
 
 
 def compute_portfolio_health_score(conn, user_id: int) -> Dict[str, Any]:

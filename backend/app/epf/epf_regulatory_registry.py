@@ -166,6 +166,54 @@ REGULATORY_RULES: List[RegulatoryRule] = [
             "unemployment_waiting_months": 2,
         },
     ),
+    RegulatoryRule(
+        rule_id="EPS_1995_WITHDRAWAL_PRE_2024",
+        category="EPS_WITHDRAWAL",
+        legal_provision="EPS 1995 — Para 14 (Form 10C Withdrawal Benefit, Pre-June 2024)",
+        summary="Legacy lump-sum EPS withdrawal benefit for 6 months to < 10 years service using completed years.",
+        source_url="https://www.epfindia.gov.in/site_docs/PDFs/Downloads_PDFs/EPS95.pdf",
+        notification_number="G.S.R. 748(E)",
+        announcement_date=date(1995, 11, 16),
+        notification_date=date(1995, 11, 16),
+        effective_from=date(1995, 11, 16),
+        effective_to=date(2024, 6, 13),
+        status=RuleStatus.SUPERSEDED,
+        conditions=[
+            "Eligible pensionable service >= 6 months and < 10 years (120 months).",
+            "Continuous unemployment for >= 2 months (or attaining age 58).",
+            "Table D benefit rounded by completed years (6+ months rounded up).",
+        ],
+        parameters={
+            "min_service_months": 6,
+            "max_service_months_exclusive": 120,
+            "unemployment_waiting_months": 2,
+            "table_d_basis": "LEGACY_ROUNDED_YEARS",
+        },
+    ),
+    RegulatoryRule(
+        rule_id="EPS_2024_WITHDRAWAL_GSR_326E",
+        category="EPS_WITHDRAWAL",
+        legal_provision="EPS 1995 Amendment, June 2024 — G.S.R. 326(E) (Month-wise Table D)",
+        summary="Lump-sum EPS withdrawal benefit extended to < 6 months service using completed months.",
+        source_url="https://pib.gov.in/PressReleasePage.aspx?PRID=2029381",
+        notification_number="G.S.R. 326(E)",
+        announcement_date=date(2024, 6, 14),
+        notification_date=date(2024, 6, 14),
+        effective_from=date(2024, 6, 14),
+        effective_to=date(2025, 10, 12),
+        status=RuleStatus.SUPERSEDED,
+        conditions=[
+            "Eligible pensionable service >= 1 completed month and < 10 years (120 months).",
+            "Continuous unemployment for >= 2 months (or attaining age 58).",
+            "Table D multiplier based on exact completed months (e.g. 1m=0.08, 29m=2.40, 108m+=9.33).",
+        ],
+        parameters={
+            "min_service_months": 1,
+            "max_service_months_exclusive": 120,
+            "unemployment_waiting_months": 2,
+            "table_d_basis": "COMPLETED_MONTHS_GSR_326E_2024",
+        },
+    ),
 
     # --- October 2025 Simplified EPFO Rules ---
     RegulatoryRule(
@@ -230,14 +278,15 @@ REGULATORY_RULES: List[RegulatoryRule] = [
         effective_to=None,
         status=RuleStatus.EFFECTIVE,
         conditions=[
-            "Eligible pensionable service >= 6 months and < 10 years (120 months).",
+            "Eligible pensionable service >= 1 completed month and < 10 years (120 months) per G.S.R. 326(E), dated 14 June 2024.",
             "Continuous unemployment for >= 36 months (or attaining age 58 with < 10 years service).",
             "Members with >= 10 years pensionable service are not eligible for lump-sum withdrawal (Scheme Certificate / Pension applies).",
         ],
         parameters={
-            "min_service_months": 6,
+            "min_service_months": 1,
             "max_service_months_exclusive": 120,
             "unemployment_waiting_months": 36,
+            "table_d_basis": "COMPLETED_MONTHS_GSR_326E_2024",
         },
     ),
     RegulatoryRule(

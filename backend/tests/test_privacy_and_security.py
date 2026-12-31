@@ -96,3 +96,36 @@ def test_mask_epf_particulars_and_balance_sheet_item():
     bs_empty = mask_balance_sheet_item_for_output({"id": 2, "name": "Cash", "account_or_policy_no": None})
     assert bs_empty["has_account_or_policy_no"] is False
     assert bs_empty["account_or_policy_no"] is None
+
+
+def test_local_api_token_blocks_cross_site_posts_and_bootstrap_no_store(monkeypatch):
+    from app.main import API_TOKEN_HEADER
+
+    monkeypatch.setenv("REQUIRE_API_TOKEN", "1")
+    client = TestClient(app, base_url="http://127.0.0.1")
+
+    # Read-only health check remains accessible
+    assert client.get("/api/health").status_code == 200
+
+    # Bootstrap returns per-launch token with Cache-Control: no-store
+    boot = client.get("/api/bootstrap")
+    assert boot.status_code == 200
+    assert boot.headers.get("cache-control") == "no-store"
+    token = boot.json()["api_token"]
+    assert isinstance(token, str) and len(token) >= 20
+
+    # Mutating requests without token or with wrong token are rejected with 403
+    assert client.post("/api/users", json={"name": "Bad"}).status_code == 403
+    assert client.post(
+        "/api/users",
+        json={"name": "Bad"},
+        headers={API_TOKEN_HEADER: "wrong-token"},
+    ).status_code == 403
+    assert client.delete("/api/users/1/upload/preview/deadbeefdeadbeef").status_code == 403
+
+    # Valid token passes middleware (reaches route handler normally)
+    ok_res = client.delete(
+        "/api/users/1/upload/preview/not-valid-batch",
+        headers={API_TOKEN_HEADER: token},
+    )
+    assert ok_res.status_code == 400  # passed auth, rejected by route batch_id validation

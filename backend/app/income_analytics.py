@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import logging
 from typing import Any, Dict, List
 
-from app.fx_rates import get_fx_resolver
+from app.fx_rates import FxWarningCollector, get_fx_resolver
 
 logger = logging.getLogger(__name__)
 DEFAULT_USD_INR_RATE = Decimal("85.00")
@@ -38,6 +38,7 @@ def compute_dividend_summary(
     by_fy: Dict[str, Dict[str, Decimal]] = {}
     by_instrument: Dict[str, Dict[str, Any]] = {}
     events: List[Dict[str, Any]] = []
+    fx_warnings = FxWarningCollector()
 
     total_in_gross = Decimal("0")
     total_us_gross_usd = Decimal("0")
@@ -56,13 +57,16 @@ def compute_dividend_summary(
         amt = Decimal(str(r.get("gross_amount") or 0))
 
         rate = Decimal("1")
+        fx_status = "EXACT"
         if currency == "USD" and fx_resolver is not None:
             try:
                 d_obj = datetime.strptime(exec_date[:10], "%Y-%m-%d").date()
-                resolved_rate, _matched_date, _match_status = fx_resolver.resolve(
+                resolved_rate, matched_date, match_status = fx_resolver.resolve(
                     d_obj, "tt_buy", DEFAULT_USD_INR_RATE
                 )
                 rate = Decimal(str(resolved_rate))
+                fx_status = match_status
+                fx_warnings.record(f"Dividend ({inst})", d_obj, resolved_rate, matched_date, match_status)
             except Exception as exc:
                 logger.warning(
                     "Falling back to default USD/INR rate for dividend on %s: %s",
@@ -70,8 +74,12 @@ def compute_dividend_summary(
                     exc,
                 )
                 rate = DEFAULT_USD_INR_RATE
+                fx_status = "DEFAULT_FALLBACK"
+                fx_warnings.record(f"Dividend ({inst})", exec_date, rate, None, fx_status)
         elif currency == "USD":
             rate = DEFAULT_USD_INR_RATE
+            fx_status = "DEFAULT_FALLBACK"
+            fx_warnings.record(f"Dividend ({inst})", exec_date, rate, None, fx_status)
 
         amt_inr = amt * rate
 
@@ -126,6 +134,7 @@ def compute_dividend_summary(
                 "transaction_type": ttype,
                 "amount_native": _r2(amt),
                 "fx_rate": _r4(rate),
+                "fx_status": fx_status,
                 "amount_inr": _r2(amt_inr),
                 "source_system": r.get("source_system"),
             }
@@ -168,6 +177,7 @@ def compute_dividend_summary(
         "by_financial_year": fy_list,
         "by_instrument": inst_list,
         "events": events,
+        "fx_warnings": fx_warnings.to_dict(),
     }
 
 
