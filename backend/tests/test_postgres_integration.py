@@ -1152,10 +1152,12 @@ def test_epf_preview_commit_keeps_raw_ids_and_eligibility_dedup_real_pg(pg_data_
     assert p_file["statement_type"] == "epf_passbook"
     assert len(p_file["epf_entries"]) == 3
 
-    # Preview MUST mask member_id and uan
+    # Preview MUST mask member_id, uan, and embedded particulars IDs
     assert p_file["epf_entries"][0]["member_id"] == "XXXXXXXXXXXXXXXXXX0101"
     assert p_file["epf_entries"][0]["uan"] == "XXXXXXXX9999"
     assert p_file["epf_entries"][1]["member_id"] == "XXXXXXXXXXXXXXXXXX0202"
+    assert old_mid not in p_file["epf_entries"][1]["particulars"]
+    assert "XXXXXXXXXXXXXXXXXX0101" in p_file["epf_entries"][1]["particulars"]
 
     # Echo masked preview rows back to commit (with a non-PII edit to verify edits survive)
     edited_entries = [dict(e) for e in p_file["epf_entries"]]
@@ -1225,3 +1227,222 @@ def test_epf_preview_commit_keeps_raw_ids_and_eligibility_dedup_real_pg(pg_data_
     )
     assert elig_post.status_code == 200
     assert elig_post.json()["balances"]["total_epf_balance"] == 40000.0
+
+
+def test_epf_repair_masked_ids_dry_run_and_apply_real_pg(pg_data_dir, pg_user, tmp_path, capsys):
+    """CLI repairs legacy masked EPF rows from verified original files, skips missing/tampered
+    files, defaults to dry-run, preserves non-ID edits, and never prints PII."""
+    from app.epf.repair_masked_ids import repair_masked_epf_rows
+    from app.privacy import mask_identifier
+
+    old_mid = "APHYD00000000000000303"
+    new_mid = "APHYD00000000000000404"
+    raw_uan = "100000007777"
+    masked_old = mask_identifier(old_mid)
+    masked_new = mask_identifier(new_mid)
+    masked_uan = mask_identifier(raw_uan)
+
+    valid_csv = tmp_path / "epf_legacy.csv"
+    valid_csv.write_text(
+        "UAN,Member ID,Company,FY,Wage Month,Date,Particulars,EE_Deposit,ER_Deposit,Pension,EE Withdrawal,ER Withdrawal\n"
+        f"{raw_uan},{old_mid},Legacy Corp A,FY 2023-24,Apr-2023,15/05/2023,Cont. For Due-Month 052023,15000,15000,1250,0,0\n"
+        f"{raw_uan},{new_mid},Legacy Corp B,FY 2024-25,May-2024,15/06/2024,TRANSFER IN (Old Member Id- :{old_mid} ),15000,15000,0,0,0\n"
+        f"{raw_uan},{new_mid},Legacy Corp B,FY 2024-25,Jun-2024,15/07/2024,Cont. For Due-Month 072024,5000,5000,1250,0,0\n",
+        encoding="utf-8",
+    )
+    valid_hash = ingest_mod._sha256(valid_csv)
+
+    tampered_csv = tmp_path / "epf_tampered.csv"
+    tampered_csv.write_text(valid_csv.read_text(encoding="utf-8"), encoding="utf-8")
+
+    conn = db_mod.get_connection()
+    uid = conn.execute(
+        "INSERT INTO users (name, slug, email) VALUES (?, ?, ?)",
+        ("EPF Repair Tester", "epf-repair-tester", "epf-repair@example.com"),
+    ).lastrowid
+    try:
+        sf_valid = conn.execute(
+            "INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed) VALUES (?, ?, ?, ?, ?, ?)",
+            (uid, valid_csv.name, str(valid_csv), "epf_passbook", valid_hash, 3),
+        ).lastrowid
+        sf_missing = conn.execute(
+            "INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed) VALUES (?, ?, ?, ?, ?, ?)",
+            (uid, "gone.csv", str(tmp_path / "gone.csv"), "epf_passbook", "deadbeef" * 8, 1),
+        ).lastrowid
+        sf_tampered = conn.execute(
+            "INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed) VALUES (?, ?, ?, ?, ?, ?)",
+            (uid, tampered_csv.name, str(tampered_csv), "epf_passbook", "0" * 64, 1),
+        ).lastrowid
+
+        # Legacy masked rows for valid file (with an edited company_name on row 1)
+        conn.executemany(
+            """
+            INSERT INTO epf_passbook_entries (
+                user_id, source_file_id, uan, member_id, company_name, financial_year,
+                wage_month, transaction_date, particulars, tx_type,
+                ee_deposit, er_deposit, eps_contribution, ee_withdrawal, er_withdrawal
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (uid, sf_valid, masked_uan, masked_old, "Legacy Corp A Edited", "FY 2023-24", "Apr-2023", "2023-05-15", "Cont. For Due-Month 052023", "CONTRIBUTION", "15000.00", "15000.00", "1250.00", "0.00", "0.00"),
+                (uid, sf_valid, masked_uan, masked_new, "Legacy Corp B", "FY 2024-25", "May-2024", "2024-06-15", f"TRANSFER IN (Old Member Id- :{old_mid} )", "TRANSFER_IN", "15000.00", "15000.00", "0.00", "0.00", "0.00"),
+                (uid, sf_valid, masked_uan, masked_new, "Legacy Corp B", "FY 2024-25", "Jun-2024", "2024-07-15", "Cont. For Due-Month 072024", "CONTRIBUTION", "5000.00", "5000.00", "1250.00", "0.00", "0.00"),
+                (uid, sf_missing, masked_uan, masked_old, "Missing Corp", "FY 2023-24", "Apr-2023", "2023-05-15", "Cont", "CONTRIBUTION", "100.00", "100.00", "0.00", "0.00", "0.00"),
+                (uid, sf_tampered, masked_uan, masked_old, "Tampered Corp", "FY 2023-24", "Apr-2023", "2023-05-15", "Cont", "CONTRIBUTION", "200.00", "200.00", "0.00", "0.00", "0.00"),
+            ],
+        )
+        conn.commit()
+
+        # 1. Dry-run: reports planned fixes, leaves DB untouched
+        dry = repair_masked_epf_rows(conn, user_id=uid, apply=False)
+        assert dry["mode"] == "dry_run"
+        assert dry["rows_with_masked_ids"] == 5
+        assert dry["rows_repaired"] == 3
+        assert dry["member_id_repaired"] == 3
+        assert dry["uan_repaired"] == 3
+        assert dry["rows_unresolved"] == 2
+        statuses = {f["source_file_id"]: f["status"] for f in dry["files"]}
+        assert statuses[sf_valid] == "would_repair"
+        assert statuses[sf_missing] == "missing_file"
+        assert statuses[sf_tampered] == "hash_mismatch"
+
+        still_masked = conn.execute(
+            "SELECT member_id FROM epf_passbook_entries WHERE source_file_id = ? ORDER BY id ASC",
+            (sf_valid,),
+        ).fetchall()
+        assert still_masked[0]["member_id"] == masked_old
+
+        # 2. CLI main() dry-run prints zero PII
+        from app.epf.repair_masked_ids import main as repair_main
+
+        assert repair_main(["--user-id", str(uid)]) == 0
+        out = capsys.readouterr().out
+        for secret in (old_mid, new_mid, raw_uan, masked_old, masked_new, masked_uan, "Legacy Corp"):
+            assert secret not in out
+        assert "Dry-run only" in out
+
+        # 3. Apply: repairs valid file, preserves edited company_name, skips missing/tampered
+        applied = repair_masked_epf_rows(conn, user_id=uid, apply=True)
+        assert applied["mode"] == "apply"
+        assert applied["rows_repaired"] == 3
+        assert applied["rows_unresolved"] == 2
+
+        fixed_rows = conn.execute(
+            "SELECT member_id, uan, company_name FROM epf_passbook_entries WHERE source_file_id = ? ORDER BY id ASC",
+            (sf_valid,),
+        ).fetchall()
+        assert fixed_rows[0]["member_id"] == old_mid
+        assert fixed_rows[0]["uan"] == raw_uan
+        assert fixed_rows[0]["company_name"] == "Legacy Corp A Edited"
+        assert fixed_rows[1]["member_id"] == new_mid
+        assert fixed_rows[2]["member_id"] == new_mid
+
+        untouched = conn.execute(
+            "SELECT member_id FROM epf_passbook_entries WHERE source_file_id IN (?, ?)",
+            (sf_missing, sf_tampered),
+        ).fetchall()
+        assert all(r["member_id"] == masked_old for r in untouched)
+
+        # 4. Eligibility now deduplicates transfer balance cleanly (valid 40k + missing 0.2k + tampered 0.4k)
+        # Verify valid file's transfer pair alone via separate check: idempotent second run finds 0 repairs
+        second = repair_masked_epf_rows(conn, user_id=uid, apply=False)
+        assert second["rows_with_masked_ids"] == 2
+        assert second["rows_repaired"] == 0
+        assert second["rows_unresolved"] == 2
+    finally:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+        conn.commit()
+        conn.close()
+
+
+def test_balance_sheet_account_masking_reveal_and_epf_particulars_masking_real_pg(pg_data_dir, pg_user):
+    client = TestClient(app, base_url="http://127.0.0.1")
+    raw_acct = "HDFCFD9988776655"
+    masked_acct = "XXXXXXXXXXXX6655"
+
+    # 1. Create returns masked account_or_policy_no
+    c_res = client.post(
+        f"/api/balance-sheet/items?user_id={pg_user}",
+        json={
+            "sub_type": "BANK_FD",
+            "name": "Synth FD",
+            "institution": "Synth Bank",
+            "account_or_policy_no": raw_acct,
+            "current_value": 100000,
+        },
+    )
+    assert c_res.status_code == 200, c_res.text
+    item_id = c_res.json()["item"]["id"]
+    assert c_res.json()["item"]["account_or_policy_no"] == masked_acct
+    assert c_res.json()["item"]["has_account_or_policy_no"] is True
+
+    # 2. List and Summary mask account_or_policy_no
+    l_res = client.get(f"/api/balance-sheet/items?user_id={pg_user}")
+    assert l_res.status_code == 200
+    assert raw_acct not in str(l_res.json())
+    assert any(it["id"] == item_id and it["account_or_policy_no"] == masked_acct for it in l_res.json()["items"])
+
+    s_res = client.get(f"/api/balance-sheet/summary?user_id={pg_user}")
+    assert s_res.status_code == 200
+    assert raw_acct not in str(s_res.json())
+
+    # 3. PATCH echoing masked account_or_policy_no must NOT overwrite raw DB value
+    p_res = client.patch(
+        f"/api/balance-sheet/items/{item_id}?user_id={pg_user}",
+        json={"name": "Synth FD Updated", "account_or_policy_no": masked_acct},
+    )
+    assert p_res.status_code == 200
+    assert p_res.json()["item"]["name"] == "Synth FD Updated"
+    assert p_res.json()["item"]["account_or_policy_no"] == masked_acct
+
+    # 4. Explicit reveal returns raw value with Cache-Control: no-store and enforces user_id scoping
+    r_res = client.post(f"/api/balance-sheet/items/{item_id}/reveal?user_id={pg_user}")
+    assert r_res.status_code == 200
+    assert r_res.headers.get("cache-control") == "no-store"
+    assert r_res.json() == {"id": item_id, "account_or_policy_no": raw_acct}
+
+    r_other = client.post(f"/api/balance-sheet/items/{item_id}/reveal?user_id={pg_user + 999}")
+    assert r_other.status_code == 404
+
+    # 5. EPF summary masks Old Member Id embedded in free-text particulars (self-contained row)
+    conn = db_mod.get_connection()
+    uid_epf = conn.execute(
+        "INSERT INTO users (name, slug, email) VALUES (?, ?, ?)",
+        ("EPF Part Tester", "epf-part-tester", "epf-part@example.com"),
+    ).lastrowid
+    try:
+        old_mid = "APHYD00000000000000101"
+        new_mid = "APHYD00000000000000202"
+        sf_id = conn.execute(
+            "INSERT INTO source_files (user_id, filename, file_path, statement_type, file_hash, rows_parsed) VALUES (?, ?, ?, ?, ?, ?)",
+            (uid_epf, "p.csv", "p.csv", "epf_passbook", "f" * 64, 1),
+        ).lastrowid
+        conn.execute(
+            """
+            INSERT INTO epf_passbook_entries (
+                user_id, source_file_id, uan, member_id, company_name, financial_year,
+                wage_month, transaction_date, particulars, tx_type,
+                ee_deposit, er_deposit, eps_contribution, ee_withdrawal, er_withdrawal
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                uid_epf, sf_id, "100000009999", new_mid, "Synth Corp B", "FY 2024-25",
+                "May-2024", "2024-06-15", f"TRANSFER IN (Old Member Id- :{old_mid} )", "TRANSFER_IN",
+                "15000.00", "15000.00", "0.00", "0.00", "0.00",
+            ),
+        )
+        conn.commit()
+
+        epf_sum = client.get(f"/api/epf/summary?user_id={uid_epf}")
+        assert epf_sum.status_code == 200
+        tr_entries = [e for e in epf_sum.json()["entries"] if e["tx_type"] == "TRANSFER_IN"]
+        assert len(tr_entries) == 1
+        assert old_mid not in tr_entries[0]["particulars"]
+        assert "XXXXXXXXXXXXXXXXXX0101" in tr_entries[0]["particulars"]
+    finally:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid_epf,))
+        conn.commit()
+        conn.close()
+
+    # Cleanup balance sheet item
+    assert client.delete(f"/api/balance-sheet/items/{item_id}?user_id={pg_user}").status_code == 200

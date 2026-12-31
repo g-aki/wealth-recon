@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from app.balance_sheet import (
@@ -12,6 +12,7 @@ from app.balance_sheet import (
     list_balance_sheet_items,
     update_balance_sheet_item,
 )
+from app.privacy import mask_balance_sheet_item_for_output
 from app.db import get_connection
 from app.forecasting import (
     compute_portfolio_health_score,
@@ -78,7 +79,8 @@ def balance_sheet_items_list(
 ):
     conn = get_connection()
     try:
-        return {"items": list_balance_sheet_items(conn, user_id=user_id, category=category)}
+        items = list_balance_sheet_items(conn, user_id=user_id, category=category)
+        return {"items": [mask_balance_sheet_item_for_output(it) for it in items]}
     finally:
         conn.close()
 
@@ -92,7 +94,7 @@ def balance_sheet_item_create(req: BalanceSheetItemCreateRequest, user_id: int =
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         conn.commit()
-        return {"item": row}
+        return {"item": mask_balance_sheet_item_for_output(row)}
     finally:
         conn.close()
 
@@ -118,7 +120,26 @@ def balance_sheet_item_update(item_id: int, payload: Dict[str, Any], user_id: in
         if not row:
             raise HTTPException(status_code=404, detail="Balance sheet item not found")
         conn.commit()
-        return {"item": row}
+        return {"item": mask_balance_sheet_item_for_output(row)}
+    finally:
+        conn.close()
+
+
+@router.post("/api/balance-sheet/items/{item_id}/reveal")
+def balance_sheet_item_reveal(item_id: int, user_id: int = Query(default=1)):
+    """Explicitly reveal the unmasked account_or_policy_no for a single balance sheet item."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, account_or_policy_no FROM balance_sheet_items WHERE id = ? AND user_id = ?",
+            (item_id, user_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Balance sheet item not found")
+        return JSONResponse(
+            content={"id": row["id"], "account_or_policy_no": row["account_or_policy_no"]},
+            headers={"Cache-Control": "no-store"},
+        )
     finally:
         conn.close()
 
@@ -127,7 +148,9 @@ def balance_sheet_item_update(item_id: int, payload: Dict[str, Any], user_id: in
 def balance_sheet_summary(user_id: int = Query(default=1)):
     conn = get_connection()
     try:
-        return get_balance_sheet_summary(conn, user_id=user_id)
+        summary = get_balance_sheet_summary(conn, user_id=user_id)
+        summary["items"] = [mask_balance_sheet_item_for_output(it) for it in summary.get("items", [])]
+        return summary
     finally:
         conn.close()
 

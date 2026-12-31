@@ -1076,6 +1076,8 @@ def restore_raw_epf_identifiers(
                 item["member_id"] = str(raw_mid)
             if "uan" in raw:
                 item["uan"] = raw.get("uan")
+            if raw.get("particulars") is not None:
+                item["particulars"] = str(raw["particulars"])
             restored.append(item)
         return restored
 
@@ -1095,6 +1097,8 @@ def restore_raw_epf_identifiers(
                 item["member_id"] = str(matched_raw["member_id"])
             if "uan" in matched_raw:
                 item["uan"] = matched_raw.get("uan")
+            if matched_raw.get("particulars") is not None:
+                item["particulars"] = str(matched_raw["particulars"])
         else:
             sub_mid = str(item.get("member_id") or "")
             if sub_mid in mid_by_mask:
@@ -1102,6 +1106,12 @@ def restore_raw_epf_identifiers(
             sub_uan = str(item.get("uan") or "")
             if sub_uan in uan_by_mask:
                 item["uan"] = uan_by_mask[sub_uan]
+            sub_part = str(item.get("particulars") or "")
+            for m_val, raw_val in mid_by_mask.items():
+                if m_val in sub_part:
+                    sub_part = sub_part.replace(m_val, raw_val)
+            if sub_part:
+                item["particulars"] = sub_part
         restored.append(item)
     return restored
 

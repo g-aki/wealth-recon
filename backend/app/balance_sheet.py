@@ -6,6 +6,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from app.foundation import get_consolidated_summary
+from app.privacy import is_masked_identifier
 
 
 # Pluggable Registry: add new asset, liability, or protection types declaratively.
@@ -134,6 +135,9 @@ def update_balance_sheet_item(
     params: List[Any] = []
     for k, v in payload.items():
         if k in allowed_fields:
+            # Never overwrite a raw stored account/policy number with a masked value echoed by the UI
+            if k == "account_or_policy_no" and isinstance(v, str) and is_masked_identifier(v):
+                continue
             sets.append(f"{k} = ?")
             params.append(v)
     if sets:

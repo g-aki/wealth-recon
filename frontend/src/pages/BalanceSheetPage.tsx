@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Briefcase, Coins, Pencil, Plus, Shield, Trash2, Wallet } from "lucide-react";
+import { Briefcase, Coins, Eye, EyeOff, Pencil, Plus, Shield, Trash2, Wallet } from "lucide-react";
 import { fmtINR } from "../types";
 
 interface RegistryItem {
@@ -15,6 +15,8 @@ interface BalanceSheetItem {
   sub_type: string;
   name: string;
   institution?: string;
+  account_or_policy_no?: string | null;
+  has_account_or_policy_no?: boolean;
   currency: string;
   principal_or_cost: number;
   current_value: number;
@@ -92,6 +94,8 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
   const [interestRate, setInterestRate] = useState("");
   const [maturityDate, setMaturityDate] = useState("");
   const [nomineeName, setNomineeName] = useState("");
+  const [accountOrPolicyNo, setAccountOrPolicyNo] = useState("");
+  const [revealedAccounts, setRevealedAccounts] = useState<Record<number, string>>({});
 
   const loadAll = async () => {
     setLoading(true);
@@ -115,6 +119,7 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
       setRegistry(regData.items ?? []);
       setTotals(bsData.totals ?? null);
       setItems(bsData.items ?? []);
+      setRevealedAccounts({});
       setDividends(divData);
       setStockComp(scData);
     } catch (err) {
@@ -131,7 +136,7 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const body = {
+    const body: Record<string, unknown> = {
       sub_type: subType,
       name: name.trim(),
       institution: institution.trim() || null,
@@ -143,6 +148,12 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
       maturity_date: maturityDate || null,
       nominee_name: nomineeName.trim() || null,
     };
+    // Only send account_or_policy_no when creating or when explicitly typed during edit
+    if (!editingId) {
+      body.account_or_policy_no = accountOrPolicyNo.trim() || null;
+    } else if (accountOrPolicyNo.trim()) {
+      body.account_or_policy_no = accountOrPolicyNo.trim();
+    }
     const res = editingId
       ? await fetch(`/api/balance-sheet/items/${editingId}?user_id=${userId}`, {
           method: "PATCH",
@@ -158,6 +169,7 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
       setEditingId(null);
       setName("");
       setInstitution("");
+      setAccountOrPolicyNo("");
       setCurrentValue("");
       setOutstandingBalance("");
       setCoverageAmount("");
@@ -169,11 +181,32 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
     }
   };
 
+  const handleToggleReveal = async (itemId: number) => {
+    if (itemId in revealedAccounts) {
+      setRevealedAccounts((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+      return;
+    }
+    const res = await fetch(`/api/balance-sheet/items/${itemId}/reveal?user_id=${userId}`, {
+      method: "POST",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.account_or_policy_no) {
+        setRevealedAccounts((prev) => ({ ...prev, [itemId]: data.account_or_policy_no }));
+      }
+    }
+  };
+
   const handleStartEdit = (it: BalanceSheetItem) => {
     setEditingId(it.id);
     setSubType(it.sub_type);
     setName(it.name);
     setInstitution(it.institution || "");
+    setAccountOrPolicyNo("");
     setCurrentValue(String(it.current_value ?? 0));
     setOutstandingBalance(String(it.outstanding_balance ?? 0));
     setCoverageAmount(it.coverage_amount ? String(it.coverage_amount) : "");
@@ -343,6 +376,13 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
                   onChange={(e) => setNomineeName(e.target.value)}
                   className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                 />
+                <input
+                  type="text"
+                  placeholder={editingId ? "New Account / Policy No. (leave blank to keep)" : "Account / Policy No. (optional)"}
+                  value={accountOrPolicyNo}
+                  onChange={(e) => setAccountOrPolicyNo(e.target.value)}
+                  className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                />
                 <div className="flex justify-end gap-2 sm:col-span-3">
                   <button
                     type="button"
@@ -384,7 +424,29 @@ export default function BalanceSheetPage({ userId }: { userId: number }) {
                       <tr key={it.id}>
                         <td className="py-2 pr-3 text-sky-300">{it.sub_type}</td>
                         <td className="py-2 pr-3 font-medium text-white">{it.name}</td>
-                        <td className="py-2 pr-3 text-slate-300">{it.institution || "—"}</td>
+                        <td className="py-2 pr-3 text-slate-300">
+                          <div>{it.institution || "—"}</div>
+                          {it.account_or_policy_no && (
+                            <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] text-slate-400">
+                              <span>{revealedAccounts[it.id] ?? it.account_or_policy_no}</span>
+                              {it.has_account_or_policy_no && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleReveal(it.id)}
+                                  className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-sky-400"
+                                  title={revealedAccounts[it.id] ? "Hide account/policy number" : "Reveal account/policy number"}
+                                  aria-label={revealedAccounts[it.id] ? "Hide account or policy number" : "Reveal account or policy number"}
+                                >
+                                  {revealedAccounts[it.id] ? (
+                                    <EyeOff className="h-3 w-3" />
+                                  ) : (
+                                    <Eye className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-2 pr-3 text-right text-slate-200">
                           {it.category === "INSURANCE" && it.coverage_amount
                             ? `Cov: ${fmtINR(Number(it.coverage_amount))}`

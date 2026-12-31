@@ -9,7 +9,12 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.main import app  # noqa: E402
-from app.privacy import mask_identifier  # noqa: E402
+from app.privacy import (  # noqa: E402
+    mask_balance_sheet_item_for_output,
+    mask_epf_entries_for_output,
+    mask_epf_particulars,
+    mask_identifier,
+)
 
 
 def test_upload_batch_id_rejects_path_traversal():
@@ -55,3 +60,39 @@ def test_mask_identifier_never_exposes_raw_prefix():
     assert masked_uan is not None
     assert "10000000" not in masked_uan
     assert masked_uan.endswith("9999")
+
+
+def test_mask_epf_particulars_and_balance_sheet_item():
+    raw_mid = "APHYD00000000000000101"
+    raw_slash = "AB/CDE/1234567/000/1234567"
+    raw_uan = "100000009999"
+
+    p1 = mask_epf_particulars(f"TRANSFER IN (Old Member Id- :{raw_mid} )")
+    assert raw_mid not in p1
+    assert "XXXXXXXXXXXXXXXXXX0101" in p1
+
+    p2 = mask_epf_particulars(f"Transfer from {raw_slash} UAN: {raw_uan}")
+    assert raw_slash not in p2
+    assert raw_uan not in p2
+    assert p2.endswith("9999")
+
+    # Normal text (months, dates, FY) must remain intact
+    normal = "Cont. For Due-Month 052023 / Int. Updated upto 31/03/2026"
+    assert mask_epf_particulars(normal) == normal
+
+    entries = mask_epf_entries_for_output(
+        [{"uan": raw_uan, "member_id": raw_mid, "particulars": f"Old Member Id- :{raw_mid}"}]
+    )
+    assert raw_mid not in entries[0]["particulars"]
+    assert raw_mid not in entries[0]["member_id"]
+    assert raw_uan not in entries[0]["uan"]
+
+    bs_masked = mask_balance_sheet_item_for_output(
+        {"id": 1, "name": "FD", "account_or_policy_no": "HDFCFD9988776655"}
+    )
+    assert bs_masked["has_account_or_policy_no"] is True
+    assert bs_masked["account_or_policy_no"] == "XXXXXXXXXXXX6655"
+
+    bs_empty = mask_balance_sheet_item_for_output({"id": 2, "name": "Cash", "account_or_policy_no": None})
+    assert bs_empty["has_account_or_policy_no"] is False
+    assert bs_empty["account_or_policy_no"] is None
