@@ -6,7 +6,7 @@ Wealth Recon runs locally on `127.0.0.1` with a FastAPI backend, React frontend,
 
 ## 1. Prerequisites
 
-- **Python 3.9+**
+- **Python 3.11+**
 - **Node.js 18+** (with `npm`)
 - **PostgreSQL 16+**
 

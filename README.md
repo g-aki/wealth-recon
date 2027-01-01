@@ -2,7 +2,7 @@
 
 **Local-first personal wealth consolidation and audit platform.** Ingest statements from Indian brokers, depositories, US brokers, Indian banks, EPF passbooks, and payslips into PostgreSQL — reconciling holdings, cashflows, taxes, and retirement transfers on `127.0.0.1` with zero cloud uploads.
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=0f172a)
@@ -105,7 +105,7 @@ wealth-recon/
 ## Quick Start
 
 ### 1. Prerequisites
-- **Python 3.9+**
+- **Python 3.11+**
 - **Node.js 18+**
 - **PostgreSQL 16+**
 
